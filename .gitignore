@@ -1,0 +1,60 @@
+# Environment-specific configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Installed dependencies
+node_modules/
+
+# Generated scraper reports, review queues, and runtime caches
+/reports/
+/scripts-2/review_log/
+/scripts-2/cache/
+coverage/
+.nyc_output/
+
+# Local database exports and backups
+/dump/
+/dumps/
+/db-exports/
+/mongo-exports/
+/backups/
+*.bson
+*.bson.gz
+*.archive
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+
+# Build output
+/dist/
+/build/
+
+# Logs, temporary files, and local debug captures
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.tmp
+*.temp
+*.bak
+*.orig
+*.swp
+*~
+/asa_debug_output.html
+
+# Accidental empty shell artifacts observed in the local checkout
+/node
+/datascraper@1.0.0
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/

@@ -1,0 +1,37 @@
+{
+  "name": "datascraper",
+  "version": "1.0.0",
+  "scripts": {
+    "validate:v2": "node ./scripts-2/validate-v2.mjs",
+    "apply:reviewed": "node ./scripts-2/apply-reviewed.mjs",
+    "seed:nasp-association": "node ./scripts-2/scrapers/associations/seedNaspAssociation.mjs",
+    "scrape:asa-dest": "node ./scripts-2/scrapers/ASA/ASA-Dest.mjs",
+    "scrape:asa-local": "node ./scripts-2/scrapers/ASA/ASA-Local.mjs",
+    "scrape:asa-clubs": "node ./scripts-2/scrapers/ASA/ASA-Clubs.mjs",
+    "scrape:cba": "node ./scripts-2/scrapers/CBA/CBA-Events.mjs",
+    "scrape:rmaa": "node ./scripts-2/scrapers/RMAA/RMAA-Events.mjs",
+    "scrape:uaa": "node ./scripts-2/scrapers/UAA/UAA-Events.mjs",
+    "scrape:nasp": "node ./scripts-2/scrapers/NASP/NASP-Events.mjs",
+    "scrape:nfaa": "node ./scripts-2/scrapers/NFAA/NFAA-Events.mjs",
+    "scrape:nfaa-clubs": "node ./scripts-2/scrapers/NFAA/NFAA-ClubsShops.mjs",
+    "scrape:nfaa-ranges": "node ./scripts-2/scrapers/NFAA/NFAA-Ranges.mjs",
+    "scrape:usaa": "node ./scripts-2/scrapers/USAA/USAA-Events.mjs",
+    "scrape:wsaa": "node ./scripts-2/scrapers/WSAA/WSAA-Events.mjs",
+    "validate:reports": "node ./scripts-2/validate-review-reports.mjs",
+    "preview:all": "node ./scripts-2/run-all-previews.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "axios": "^1.19.0",
+    "cheerio": "^1.2.0",
+    "dotenv": "^17.4.2",
+    "jsdom": "^26.1.0",
+    "mongoose": "^8.3.0",
+    "puppeteer": "^24.43.1",
+    "undici": "^7.29.0"
+  },
+  "type": "module"
+}
