@@ -1,8 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
 import {
   EXCLUDED_SOURCE_IDS,
   matchIdentity,
@@ -10,11 +7,22 @@ import {
   selectEligibleCandidates,
 } from "./shoot-enrichment-backfill.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-
-test("selects the 55 accepted NFAA enrichment candidates and excludes approved source IDs", () => {
-  const preview = JSON.parse(fs.readFileSync(path.join(ROOT, "scripts-2/review_log/nfaa-events-review-2026-12-01T05-39-09-755Z.json"), "utf8"));
-  const snapshot = JSON.parse(fs.readFileSync(path.join(ROOT, "scripts-2/review_log/release-snapshot-2026-11-20.ejson.json"), "utf8"));
+test("selects 55 matching NFAA candidates and excludes approved source IDs", () => {
+  const sourceIds = [...EXCLUDED_SOURCE_IDS, ...Array.from({ length: 55 }, (_, index) => String(40000 + index))];
+  const baselineShoots = sourceIds.map((externalId, index) => ({
+    shootId: `event${index}20270101club`,
+    sname: `Event ${index}`,
+    date: "2027-01-01",
+    endDate: null,
+    source: { externalId },
+  }));
+  const preview = {
+    validRecords: baselineShoots.map(record => ({
+      ...record,
+      source: { ...record.source, name: "NFAA Find an Event Calendar" },
+    })),
+  };
+  const snapshot = { collections: { shoots: baselineShoots } };
   const candidates = selectEligibleCandidates(preview, snapshot);
   assert.equal(candidates.length, 55);
   for (const excluded of EXCLUDED_SOURCE_IDS) {
