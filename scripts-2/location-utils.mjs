@@ -10,12 +10,14 @@ async function loadDiskCache() {
     .then(JSON.parse).catch(error => error.code === "ENOENT" ? {} : Promise.reject(error));
   return diskCachePromise;
 }
-async function cachedGeocode(key, request, { skipUncached = false } = {}) {
-  if (coordinateCache.has(key)) return coordinateCache.get(key);
-  const stored = await loadDiskCache();
-  if (Object.hasOwn(stored, key)) {
-    coordinateCache.set(key, stored[key]);
-    return stored[key];
+async function cachedGeocode(key, request, { skipUncached = false, cache = coordinateCache } = {}) {
+  if (cache.has(key)) return cache.get(key);
+  if (cache === coordinateCache) {
+    const stored = await loadDiskCache();
+    if (Object.hasOwn(stored, key)) {
+      coordinateCache.set(key, stored[key]);
+      return stored[key];
+    }
   }
   if (skipUncached) return null;
   let coords = null;
@@ -25,10 +27,13 @@ async function cachedGeocode(key, request, { skipUncached = false } = {}) {
     if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
   }
   if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
-    coordinateCache.set(key, coords);
-    stored[key] = coords;
-    await fs.mkdir(path.dirname(diskCachePath), { recursive: true });
-    await fs.writeFile(diskCachePath, `${JSON.stringify(stored, null, 2)}\n`);
+    cache.set(key, coords);
+    if (cache === coordinateCache) {
+      const stored = await loadDiskCache();
+      stored[key] = coords;
+      await fs.mkdir(path.dirname(diskCachePath), { recursive: true });
+      await fs.writeFile(diskCachePath, `${JSON.stringify(stored, null, 2)}\n`);
+    }
   }
   return coords || null;
 }
@@ -45,6 +50,7 @@ export async function resolveLocationCoordinates(location, {
   skipUncachedGeocoding = false,
   allowCityFallbackWhenAddressPresent = true,
   requireVerifiedAddressMatch = false,
+  coordinateCache: cache = coordinateCache,
 } = {}) {
   const address = typeof location.address === "string" ? location.address.trim() : "";
   const known = location.city && location.state && !/^(tbd|unknown|n\/a)$/i.test(`${location.city} ${location.state}`);
@@ -64,13 +70,13 @@ export async function resolveLocationCoordinates(location, {
           const data = response.ok ? await response.json() : [];
           return data[0]?.lat && data[0]?.lon ? { lat: Number(data[0].lat), lng: Number(data[0].lon) } : null;
         } catch { return null; }
-      }, { skipUncached: skipUncachedGeocoding });
+      }, { skipUncached: skipUncachedGeocoding, cache });
       if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) return coords;
     }
   }
   if (!known || (address && !allowCityFallbackWhenAddressPresent)) return null;
   const key = `city|${location.city.trim().toLowerCase()}|${location.state.trim().toLowerCase()}`;
-  const coords = await deduplicatedGeocode(key, () => getGeocodingCoordinates(location.city, location.state), { skipUncached: skipUncachedGeocoding });
+  const coords = await deduplicatedGeocode(key, () => getGeocodingCoordinates(location.city, location.state), { skipUncached: skipUncachedGeocoding, cache });
   return coords;
 }
 
@@ -80,6 +86,7 @@ export async function geocodeShootLocations(records, {
   skipUncachedGeocoding = false,
   allowCityFallbackWhenAddressPresent = true,
   requireVerifiedAddressMatch = false,
+  coordinateCache = undefined,
 } = {}) {
   const ready = [], review = [];
   let processed = 0;
@@ -96,6 +103,7 @@ export async function geocodeShootLocations(records, {
       skipUncachedGeocoding,
       allowCityFallbackWhenAddressPresent,
       requireVerifiedAddressMatch,
+      coordinateCache,
     });
     if (result.review.length) {
       const reason = skipUncachedGeocoding
@@ -124,6 +132,7 @@ export async function geocodeVenueLocations(records, {
   skipUncachedGeocoding = false,
   allowCityFallbackWhenAddressPresent = true,
   requireVerifiedAddressMatch = false,
+  coordinateCache,
 } = {}) {
   const ready = [], review = [];
   let processed = 0;
@@ -136,6 +145,7 @@ export async function geocodeVenueLocations(records, {
       skipUncachedGeocoding,
       allowCityFallbackWhenAddressPresent,
       requireVerifiedAddressMatch,
+      coordinateCache,
     });
     if (!coords || !Number.isFinite(coords.lat) || !Number.isFinite(coords.lng)) {
       const reason = skipUncachedGeocoding

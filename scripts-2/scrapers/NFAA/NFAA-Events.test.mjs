@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { canonicalNfaaOrganizerId, cleanNfaaDescriptionRedundancy, cleanNfaaDescriptionSchedule, extractNfaaSchedule, fetchNfaaCalendarHtml, normalizeNfaaCalendar, parseNfaaEventDetails, parseNfaaEventMapCoordinates, scrapeNfaaEvents, verifyNfaaDestinationEvidence } from "./NFAA-Events.mjs";
 import { geocodeShootLocations, resolveLocationCoordinates } from "../../location-utils.mjs";
 
@@ -138,13 +137,19 @@ test("NFAA description cleanup requires valid structured values and leaves compo
   assert.equal(cleanNfaaDescriptionRedundancy(description, { shootType: "Indoor Target", shootFormat: ["NFAA 300 Round"] }), description);
 });
 
-test("accepted NFAA preview has no description sentences safe to remove under the exact-match rule", () => {
-  const reportUrl = new URL("../../review_log/nfaa-events-review-2026-12-01T05-39-09-755Z.json", import.meta.url);
-  const report = JSON.parse(fs.readFileSync(reportUrl, "utf8"));
-  const valid = report.validRecords.filter(record => typeof record.description === "string");
-  const affected = valid.filter(record => cleanNfaaDescriptionRedundancy(record.description, record) !== record.description);
-  assert.equal(valid.length, 76);
-  assert.equal(affected.length, 0);
+test("NFAA description cleanup preserves unsupported narrative and source qualifiers", () => {
+  const examples = [
+    "Archers may shoot one or two rounds; only the highest score determines the sectional ranking.",
+    "Shooting line times are 10am on January 16 and/or January 23.",
+    "A $15 late fee applies after the early registration deadline.",
+  ];
+  for (const description of examples) {
+    assert.equal(cleanNfaaDescriptionRedundancy(description, {
+      shootType: ["Indoor Target"],
+      shootFormat: ["NFAA 300 Round"],
+      entryFee: null,
+    }), description);
+  }
 });
 
 test("explicit entry fee extraction remains separate from late-registration surcharge", () => {
@@ -277,7 +282,10 @@ test("official map coordinates match the seven previously discrepant NFAA events
 test("official event-map coordinates override cached geocoding without changing organizer or event identity", async () => {
   const cached = await resolveLocationCoordinates({
     address: "23655 FM 306", city: "Canyon Lake", state: "TX",
-  }, { skipUncachedGeocoding: true });
+  }, {
+    skipUncachedGeocoding: true,
+    coordinateCache: new Map([["address|23655 fm 306, canyon lake, tx, usa", { lat: 29.9441253, lng: -98.3517184 }]]),
+  });
   assert.deepEqual(cached, { lat: 29.9441253, lng: -98.3517184 });
   const mapLocation = {
     name: null, address: "23655 FM 306", city: "Canyon Lake", state: "TX", zip: "78133",
