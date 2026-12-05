@@ -44,6 +44,25 @@ const GroupSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const ScheduleEntrySchema = new mongoose.Schema(
+  {
+    date: {
+      type: String,
+      default: undefined,
+      validate: { validator: value => value == null || isIsoDate(value), message: "schedule date must use YYYY-MM-DD" },
+    },
+    label: { type: String, required: true, trim: true },
+    startTime: { type: String, default: undefined, validate: { validator: value => value == null || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value), message: "schedule startTime must use local HH:mm" } },
+    endTime: { type: String, default: undefined, validate: { validator: value => value == null || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value), message: "schedule endTime must use local HH:mm" } },
+  },
+  { _id: false, strict: "throw" }
+);
+
+ScheduleEntrySchema.pre("validate", function (next) {
+  if (!this.startTime && !this.endTime) this.invalidate("startTime", "A schedule entry requires a valid startTime or endTime");
+  next();
+});
+
 function isIsoDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
@@ -81,6 +100,12 @@ const ShootV2Schema = new mongoose.Schema(
     isDestination: { type: Boolean, default: false },
     isVerified: { type: Boolean, default: false },
     isLeague: { type: Boolean, default: false },
+    description: { type: String, default: undefined, trim: true },
+    shootType: { type: [String], default: undefined },
+    shootFormat: { type: [String], default: undefined },
+    entryFee: { type: String, default: undefined, trim: true },
+    registrationUrl: { type: String, default: undefined, trim: true },
+    schedule: { type: [ScheduleEntrySchema], default: undefined },
     // One Shoot is one occurrence at one physical site. Distinct program stops
     // remain separate Shoot documents sharing the same group.
     eventLocation: { type: EventLocationSchema, default: null },

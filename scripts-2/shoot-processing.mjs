@@ -8,6 +8,20 @@ const cleanOptionalText = value => {
   return trimmed || null;
 };
 
+function normalizeScheduleTime(value) {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(trimmed)) return trimmed;
+  const match = trimmed.match(/^(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)$/i);
+  if (!match) return trimmed;
+  let hour = Number(match[1]);
+  if (hour < 1 || hour > 12) return trimmed;
+  const meridiem = match[3].toLowerCase().replaceAll(".", "");
+  if (meridiem === "am") hour = hour === 12 ? 0 : hour;
+  else hour = hour === 12 ? 12 : hour + 12;
+  return `${String(hour).padStart(2, "0")}:${match[2] || "00"}`;
+}
+
 /**
  * Prepare one source-adapted Shoot candidate for validation/review.
  * Source adapters must provide normalized V2 field names and must never infer
@@ -27,6 +41,31 @@ export function processShootCandidate(input, { classificationEvidence } = {}) {
   candidate.associationId = cleanOptionalText(candidate.associationId);
   candidate.date = cleanOptionalText(candidate.date);
   candidate.endDate = cleanOptionalText(candidate.endDate);
+  candidate.description = cleanOptionalText(candidate.description);
+  candidate.entryFee = cleanOptionalText(candidate.entryFee);
+  candidate.registrationUrl = cleanOptionalText(candidate.registrationUrl);
+  for (const field of ["shootType", "shootFormat"]) {
+    if (candidate[field] != null) {
+      candidate[field] = Array.isArray(candidate[field])
+        ? [...new Set(candidate[field].map(cleanOptionalText).filter(value => typeof value === "string"))]
+        : candidate[field];
+      if (Array.isArray(candidate[field]) && candidate[field].length === 0) delete candidate[field];
+    }
+  }
+  if (Array.isArray(candidate.schedule)) {
+    candidate.schedule = candidate.schedule.map(entry => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+      const normalized = { ...entry };
+      for (const field of ["date", "label"]) {
+        if (typeof normalized[field] === "string") normalized[field] = cleanOptionalText(normalized[field]);
+      }
+      for (const field of ["startTime", "endTime"]) {
+        if (typeof normalized[field] === "string") normalized[field] = normalizeScheduleTime(normalized[field]);
+      }
+      return normalized;
+    });
+    if (candidate.schedule.length === 0) delete candidate.schedule;
+  }
   candidate.isVerified ??= false;
   candidate.isLeague ??= false;
   candidate.sanctioningAssociationIds ??= [];

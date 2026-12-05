@@ -2,6 +2,7 @@
   "name": "datascraper",
   "version": "1.0.0",
   "scripts": {
+    "test": "node --test 'scripts-2/**/*.test.mjs'",
     "validate:v2": "node ./scripts-2/validate-v2.mjs",
     "apply:reviewed": "node ./scripts-2/apply-reviewed.mjs",
     "seed:nasp-association": "node ./scripts-2/scrapers/associations/seedNaspAssociation.mjs",

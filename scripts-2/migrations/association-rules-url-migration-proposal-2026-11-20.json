@@ -1,0 +1,78 @@
+{
+  "proposalId": "association-rules-url-migration-2026-11-20",
+  "status": "proposed-not-executed",
+  "database": "ASFinder-Dev",
+  "collection": "associations",
+  "matchField": "AssocID",
+  "preflight": [
+    "Verify the connected database name is exactly ASFinder-Dev.",
+    "Verify exactly one record exists for every AssocID below.",
+    "Compare ruleBooks to expectedBefore.ruleBooks exactly, including order.",
+    "Verify rulesUrl is absent on every record before migration.",
+    "Validate every proposed rulesUrl against the V2 schema and approved rules URL policy.",
+    "Stop before any write if a record or expected value differs."
+  ],
+  "records": [
+    {
+      "AssocID": "NFAA",
+      "expectedBefore": {
+        "assocName": "National Field Archery Association",
+        "rulesUrlPresent": false,
+        "ruleBooks": ["https://nfaausa.com/files/2026-27-nfaa-constitution-amp-by-laws-270126192212.pdf", "https://nfaausa.com/files/nfaa-by-laws-article-i-and-article-ii-030126001630.pdf", "https://nfaausa.com/files/appendix-5-nfaa-divisions-style-nomenclature-030126001612.pdf", "https://nfaausa.com/files/appendix-4-staking-and-target-guide-190224170751.pdf", "https://nfaausa.com/files/appendix-6-animal-round-target-190224170731.pdf"]
+      },
+      "proposedAfter": { "rulesUrl": "https://nfaausa.com/about/constitution", "removeFields": ["ruleBooks"] }
+    },
+    {
+      "AssocID": "USA_ARCHERY",
+      "expectedBefore": {
+        "assocName": "USA Archery",
+        "rulesUrlPresent": false,
+        "ruleBooks": ["https://www.usarchery.org/events/rules", "https://www.worldarchery.sport/rulebook", "https://www.usarchery.org/resources/age-classes-290419154325.pdf", "https://www.usarchery.org/resource-center/events/all", "https://www.usarchery.org/resource-center/USA-archery-policies-and-forms/usa-archery-code-of-conduct"]
+      },
+      "proposedAfter": { "rulesUrl": "https://www.usarchery.org/events/rules", "removeFields": ["ruleBooks"] }
+    },
+    {
+      "AssocID": "ASA",
+      "expectedBefore": {
+        "assocName": "Archery Shooters Association",
+        "rulesUrlPresent": false,
+        "ruleBooks": ["https://asaarchery.com/rules/asa-pro-am-rules/", "https://asaarchery.com/wp-content/uploads/2025/01/2025-ASA-Federation-Rules.pdf", "https://asaarchery.com/rules/"]
+      },
+      "proposedAfter": { "rulesUrl": "https://asaarchery.com/rules/", "removeFields": ["ruleBooks"] }
+    },
+    {
+      "AssocID": "IBO",
+      "expectedBefore": {
+        "assocName": "International Bowhunting Organization",
+        "rulesUrlPresent": false,
+        "ruleBooks": ["https://iboarchery.com/rules-and-regulations", "https://iboarchery.com/wp-content/uploads/IBO26_Yearbook-VII.pdf"]
+      },
+      "proposedAfter": { "rulesUrl": "https://iboarchery.com/rules-and-regulations", "removeFields": ["ruleBooks"] }
+    },
+    {
+      "AssocID": "NASP",
+      "expectedBefore": {
+        "assocName": "National Archery in the Schools Program",
+        "rulesUrlPresent": false,
+        "ruleBooks": ["https://nasptournaments.org/rules/default.aspx"]
+      },
+      "proposedAfter": { "rulesUrl": "https://nasptournaments.org/rules/default.aspx", "removeFields": ["ruleBooks"] }
+    }
+  ],
+  "updateOrder": [
+    "Write rulesUrl only after all-record preflight succeeds.",
+    "Read each record back and validate the persisted rulesUrl.",
+    "Unset ruleBooks only for records whose rulesUrl read-back passes.",
+    "Preserve every other field and relationship.",
+    "Produce before-and-after records, matched/modified/failed counts, and schema validation results."
+  ],
+  "verificationReportTemplate": {
+    "database": "ASFinder-Dev",
+    "collection": "associations",
+    "before": "Record each matched AssocID, exact ruleBooks value, and rulesUrl presence/value.",
+    "after": "Record each matched AssocID, rulesUrl, and confirmation that ruleBooks is absent.",
+    "counts": ["targeted", "matched", "modified", "skipped", "failed"],
+    "validation": "Validate all five post-migration Association documents and confirm unrelated fields are unchanged."
+  },
+  "execution": "Requires separate explicit approval. This manifest has not been applied."
+}

@@ -33,6 +33,35 @@ export function validateV2Candidate(candidate, kind) {
   if (candidate.associationId != null && (typeof candidate.associationId !== "string" || !candidate.associationId.trim())) reasons.push("associationId must be a non-empty canonical Association AssocID");
   if (!candidate.sname?.trim() || !isoDate(candidate.date) || hasVenueOrganizer === hasAssociationOrganizer) reasons.push("Shoot requires event name, valid ISO date, and exactly one organizer reference");
   if (candidate.endDate != null && (!isoDate(candidate.endDate) || candidate.endDate < candidate.date)) reasons.push("endDate must be a valid ISO date on or after date");
+  for (const field of ["description", "entryFee", "registrationUrl"]) {
+    if (candidate[field] != null && typeof candidate[field] !== "string") reasons.push(`${field} must be a string when provided`);
+  }
+  for (const field of ["shootType", "shootFormat"]) {
+    if (candidate[field] != null && (!Array.isArray(candidate[field]) || candidate[field].some(value => typeof value !== "string" || !value.trim()))) reasons.push(`${field} must be an array of non-empty strings when provided`);
+  }
+  if (candidate.schedule != null) {
+    if (!Array.isArray(candidate.schedule)) reasons.push("schedule must be an array when provided");
+    else candidate.schedule.forEach((entry, index) => {
+      const prefix = `schedule[${index}]`;
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        reasons.push(`${prefix} must be an object`);
+        return;
+      }
+      if (typeof entry.label !== "string" || !entry.label.trim()) reasons.push(`${prefix}.label is required`);
+      if (entry.date != null && !isoDate(entry.date)) reasons.push(`${prefix}.date must use YYYY-MM-DD when provided`);
+      const validStart = entry.startTime == null || (typeof entry.startTime === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(entry.startTime));
+      const validEnd = entry.endTime == null || (typeof entry.endTime === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(entry.endTime));
+      if (!validStart) reasons.push(`${prefix}.startTime must use local HH:mm`);
+      if (!validEnd) reasons.push(`${prefix}.endTime must use local HH:mm`);
+      if (!(validStart && entry.startTime) && !(validEnd && entry.endTime)) reasons.push(`${prefix} requires at least one valid startTime or endTime`);
+    });
+  }
+  if (candidate.registrationUrl != null) {
+    try {
+      const url = new URL(candidate.registrationUrl);
+      if (url.protocol !== "https:" || url.username || url.password) reasons.push("registrationUrl must be a credential-free HTTPS URL");
+    } catch { reasons.push("registrationUrl must be a valid HTTPS URL"); }
+  }
   if (candidate.eventType != null && !["local", "state", "regional", "destination"].includes(candidate.eventType)) reasons.push("eventType must be local, state, regional, or destination");
   if (candidate.eventType != null && candidate.isDestination !== (candidate.eventType === "destination")) reasons.push("isDestination must match eventType === destination");
   if (candidate.isVerified !== false) reasons.push("New scraper Shoots must set isVerified:false");

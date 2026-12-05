@@ -51,6 +51,13 @@ const venueResult = processVenueCandidate(sourceConfirmedVenueCandidate);
   Separate branches or facilities at distinct physical locations remain
   separate Venue records. Venue `location` describes that Venue's location;
   it is not a Shoot's `eventLocation`.
+- Associations store at most one `rulesUrl`: an official HTTPS webpage that
+  lists or links to the Association's rules. It points to the landing page, not
+  a PDF/document, rule title, version, or list of individual rulebooks. Use
+  `null` when no official page has been verified. Unverified URLs are routed to
+  Association review. `ruleBooks` is not part of the V2 Association contract;
+  existing records require a separately approved, guarded migration before
+  that field is removed.
 
 ## Deterministic IDs
 
@@ -115,8 +122,23 @@ The schemas define the persisted field boundary:
 
 - Shoots use `sname`, `shootId`, `date`, optional `endDate`, `eventType`,
   informational `durationDays`, `isDestination`, `isVerified`, Boolean
-  `isLeague`, flat `eventLocation`, optional `group`, canonical Association
-  arrays, and source metadata.
+  `isLeague`, optional `description`, `shootType`, `shootFormat`, `entryFee`,
+  `registrationUrl`, optional occurrence-specific `schedule`, flat
+  `eventLocation`, optional `group`, canonical
+  Association arrays, and source metadata. `shootType` describes archery
+  disciplines; `shootFormat` describes a specific round or shooting format.
+  Neither is a synonym for the geographic/event classification `eventType`.
+  Optional text fields are omitted when unavailable; registration links must be
+  credential-free HTTPS URLs explicitly supplied as official event links.
+- `schedule` is an optional array of occurrence-specific entries. Each entry
+  has a required descriptive `label`, optional ISO `date` when established,
+  and optional local `startTime` and `endTime` in `HH:mm`; at least one valid
+  time is required. Multiple entries may describe sessions on one day or
+  schedules spanning multiple days. Times use the event's local clock; do not
+  infer a timezone, date, or missing endpoint. Preserve source qualifiers
+  such as alternative dates and optional sessions in labels or description.
+- Shoot event amenities remain unsupported. Venue `amenities` is facility-
+  level data and must not be used for Shoot occurrences.
 - Venues use `venueId`, `vname`, `isClaimed`, `venueType`, one flat physical
   `location`, contact information, Venue-level sanctioning Associations,
   source-confirmed `rangeType` and `amenities`, and source metadata. Allowed
@@ -125,6 +147,28 @@ The schemas define the persisted field boundary:
 - Associations are identified by canonical `AssocID`. ShootGroups are
   identified by `groupId`; `ownerAssociationId` is optional and describes
   program ownership, not Shoot organizer or sanctioning.
+
+## Description and structured-field processing
+
+`description` is the individual Shoot's narrative explanation. Extract facts
+that are explicitly published and supported by an existing Shoot field into
+that field, then validate the extracted value before removing redundant
+wording from the description. Remove only information fully represented by a
+validated structured value; retain narrative and source details that have no
+existing structured field. Keeping a permanent copy of the original scraped
+description is not required.
+
+Do not force a value into a field with different semantics. For example, a
+published late-registration surcharge is not the individual Shoot's base
+`entryFee`; retain it in the description unless a separately approved field
+supports it. Event amenities remain narrative because they do not have a Shoot
+field. Never remove description content merely because it resembles a field
+value if extraction was absent, ambiguous, or failed validation.
+
+Schedule clauses may be removed from a Shoot description only when every
+published activity, time, established date, and qualifier in that clause is
+represented by schedule entries that pass V2 validation. Relative times,
+ambiguous date mappings, and unsupported qualifiers remain in the description.
 
 ## Source details, location, and provenance
 
@@ -179,6 +223,40 @@ scraper runs an upsert workflow. Never delete historical records because an
 event has expired. Public listing expiry is determined by `endDate`, or `date`
 when `endDate` is absent.
 
+### Venue ownership and Shoot imports
+
+- Continue maintaining Venue listings with `isClaimed: false` for newly
+  imported records. Automated scrapers never overwrite an existing Venue,
+  whether claimed or unclaimed. Claimed Venue details are owner-controlled;
+  source differences remain review information.
+- Continue discovering and importing new source-supported Shoots organized
+  by either claimed or unclaimed Venues. A Venue's claim status does not
+  suppress new Shoot discovery or import.
+- Never overwrite an existing Shoot, including one organized by a claimed
+  Venue. The insert-only rule applies regardless of organizer claim status.
+- Every newly imported Shoot has `isVerified: false`. This verification state
+  is not a public-listing filter: unverified Shoots remain publicly visible
+  under the approved product policy.
+- Association-organized Shoots are independent of any physical Venue's claim
+  status. Their Association organizer, event location, and any Venue at that
+  site remain distinct.
+
+### Future Venue Admin requirements — not implemented
+
+These are future operational requirements, not current scraper behavior or
+schema additions:
+
+- Provide a queue of newly imported Shoots awaiting verification.
+- Support Verify, Edit & Verify, and Reject actions.
+- Send consolidated notifications for newly imported Shoots and deduplicate
+  notifications so repeated scraper runs do not create repeated alerts.
+- Protect rejected Shoots from automatic reimport unless an authorized action
+  explicitly reopens them.
+- Authorize administrative actions based on the Shoot's organizer identity.
+
+The current V2 scraper pipeline does not implement these Venue Admin workflows,
+notifications, rejection history, or organizer-based authorization.
+
 Association and ShootGroup catalogs are canonical inputs. Association records
 use `AssocID`; ShootGroup and Venue references must resolve to existing
 catalog records before insertion. Seed tools are separate operations and do
@@ -194,3 +272,4 @@ not run as a side effect of normal event persistence.
 | Coordinates | `location-utils.mjs` |
 | Strict V2 data contracts | `models/ShootV2Schema.mjs`, `models/VenueV2Schema.mjs`, `models/AssociationV2Schema.mjs`, `models/ShootGroupV2Schema.mjs` |
 | Reviewed candidate insertion | `apply-reviewed.mjs` |
+| Association rules-page policy | `scrapers/associations/association-rules-policy.mjs`, `models/AssociationV2Schema.mjs` |

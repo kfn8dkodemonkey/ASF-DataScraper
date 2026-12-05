@@ -8,7 +8,7 @@ import { fetchNfaaClubs } from "./NFAA-ClubsShops.mjs";
 import { fetchNfaaRanges } from "./NFAA-Ranges.mjs";
 import { geocodeShootLocations } from "../../location-utils.mjs";
 import { structuralId, structuralShootId, structuralVenueId, sourceAssociationShootId, assignMultiLocationIds } from "../../insert-only.mjs";
-import { moveInvalidCandidatesToReview, moveInvalidGroupsToReview } from "../../candidate-validator.mjs";
+import { moveInvalidCandidatesToReview, moveInvalidGroupsToReview, validateV2Candidate } from "../../candidate-validator.mjs";
 import { processShootCollections } from "../../shoot-processing.mjs";
 
 const SOURCE_URL = "https://nfaausa.com/events/find-an-event";
@@ -32,6 +32,257 @@ export function verifyNfaaDestinationEvidence({ sourceUrl, sourceId, calendarTit
   };
 }
 
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Remove only a complete, explicitly labeled sentence that exactly repeats a
+ * validated structured Shoot value. Narrative clauses and unsupported details
+ * are deliberately left intact.
+ */
+export function cleanNfaaDescriptionRedundancy(description, candidate = {}) {
+  if (typeof description !== "string" || !description.trim()) return description ?? null;
+  const redundantStatements = [];
+  const addStatements = (labels, values) => {
+    for (const value of values) {
+      for (const label of labels) redundantStatements.push(`${label}\\s*:\\s*${escapeRegExp(value.trim())}`);
+    }
+  };
+
+  if (Array.isArray(candidate.shootType) && candidate.shootType.length && candidate.shootType.every(value => typeof value === "string" && value.trim())) {
+    addStatements(["Shoot type", "Discipline"], candidate.shootType);
+  }
+  if (Array.isArray(candidate.shootFormat) && candidate.shootFormat.length && candidate.shootFormat.every(value => typeof value === "string" && value.trim())) {
+    addStatements(["Shoot format", "Format"], candidate.shootFormat);
+  }
+  if (typeof candidate.entryFee === "string" && candidate.entryFee.trim()) {
+    addStatements(["Entry fee"], [candidate.entryFee]);
+  }
+  if (typeof candidate.registrationUrl === "string" && candidate.registrationUrl.trim()) {
+    try {
+      const url = new URL(candidate.registrationUrl);
+      if (url.protocol === "https:" && !url.username && !url.password) {
+        addStatements(["Registration", "Registration URL"], [url.toString()]);
+      }
+    } catch {}
+  }
+
+  let cleaned = description;
+  for (const statement of redundantStatements) {
+    const pattern = new RegExp(`(^|[.!?]\\s+)${statement}[.!?](?=\\s|$)`, "gi");
+    cleaned = cleaned.replace(pattern, "$1");
+  }
+  return cleaned.replace(/\s{2,}/g, " ").trim() || null;
+}
+
+function cleanValidatedNfaaDescriptions(records, scheduleClausesBySourceId = new Map()) {
+  for (const candidate of records) {
+    if (!candidate || validateV2Candidate(candidate, "Shoot").length) continue;
+    const original = candidate.description;
+    let cleaned = cleanNfaaDescriptionRedundancy(original, candidate);
+    if (Array.isArray(candidate.schedule) && candidate.schedule.length) {
+      const sourceId = String(candidate.source?.externalId || "");
+      cleaned = cleanNfaaDescriptionSchedule(cleaned, candidate.schedule, scheduleClausesBySourceId.get(sourceId) || []);
+    }
+    if (cleaned === original) continue;
+    if (cleaned) candidate.description = cleaned;
+    else delete candidate.description;
+    if (validateV2Candidate(candidate, "Shoot").length) {
+      if (original == null) delete candidate.description;
+      else candidate.description = original;
+    }
+  }
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const SCHEDULE_TIME_SOURCE = String.raw`\d{1,2}(?::[0-5]\d)?\s*(?:a\.?m\.?|p\.?m\.?)`;
+
+function parseNfaaScheduleTime(value) {
+  const match = value.trim().match(/^(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)$/i);
+  if (!match) return null;
+  let hour = Number(match[1]);
+  if (hour < 1 || hour > 12) return null;
+  const meridiem = match[3].toLowerCase().replaceAll(".", "");
+  if (meridiem === "am") hour = hour === 12 ? 0 : hour;
+  else hour = hour === 12 ? 12 : hour + 12;
+  return `${String(hour).padStart(2, "0")}:${match[2] || "00"}`;
+}
+
+function parseNfaaTimeList(value) {
+  const regex = new RegExp(SCHEDULE_TIME_SOURCE, "gi");
+  const matches = [...value.matchAll(regex)];
+  if (!matches.length) return null;
+  const residue = value.replace(regex, "").replace(/\b(?:and|or)\b/gi, "").replace(/[,&/\s]/g, "");
+  if (residue) return null;
+  const times = matches.map(match => parseNfaaScheduleTime(match[0]));
+  return times.every(Boolean) ? { times, alternative: /\b(?:and\/or|or)\b/i.test(value) } : null;
+}
+
+function datesForNfaaWeekday(weekday, startDate, endDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate || "")) return [];
+  const effectiveEnd = /^\d{4}-\d{2}-\d{2}$/.test(endDate || "") ? endDate : startDate;
+  if (effectiveEnd < startDate) return [];
+  const dates = [];
+  for (let cursor = new Date(`${startDate}T00:00:00.000Z`), limit = new Date(`${effectiveEnd}T00:00:00.000Z`); cursor <= limit; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+    if (WEEKDAYS[cursor.getUTCDay()].toLowerCase() === weekday.toLowerCase()) dates.push(cursor.toISOString().slice(0, 10));
+    if (dates.length > 2) return dates;
+  }
+  return dates;
+}
+
+function resolveNfaaMonthDay(monthName, dayValue, yearValue, { date, endDate } = {}) {
+  const month = MONTHS[monthName.slice(0, 3).toLowerCase()];
+  const day = Number(dayValue);
+  if (!month || day < 1 || day > 31) return null;
+  const valid = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value;
+  if (yearValue) {
+    const value = `${yearValue}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    return valid(value) ? value : null;
+  }
+  if (valid(date || "") && valid(endDate || "") && endDate >= date) {
+    const matches = [];
+    for (let cursor = new Date(`${date}T00:00:00.000Z`), limit = new Date(`${endDate}T00:00:00.000Z`); cursor <= limit; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+      if (cursor.getUTCMonth() + 1 === month && cursor.getUTCDate() === day) matches.push(cursor.toISOString().slice(0, 10));
+    }
+    return matches.length === 1 ? matches[0] : null;
+  }
+  if (valid(date || "")) {
+    const value = `${date.slice(0, 4)}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    return valid(value) && value >= date ? value : null;
+  }
+  return null;
+}
+
+/** Parse only explicit NFAA schedule wording; unparsed text remains description. */
+export function extractNfaaSchedule(description, eventDates = {}) {
+  if (typeof description !== "string" || !description) return { schedule: [], representedClauses: [] };
+  const schedule = [];
+  const representedClauses = [];
+  const push = (entry, clause) => {
+    if (!entry.startTime && !entry.endTime) return false;
+    schedule.push(entry);
+    if (clause) representedClauses.push(clause);
+    return true;
+  };
+
+  const lineRegex = new RegExp(`Shooting line times are ([^.]+)\\.`, "gi");
+  for (const match of description.matchAll(lineRegex)) {
+    const body = match[1].trim();
+    const weekdayRegex = new RegExp(`\\b(${WEEKDAYS.join("|")})\\s*\\(([^()]*)\\)`, "gi");
+    const weekdayGroups = [...body.matchAll(weekdayRegex)];
+    let parsed = [];
+    if (weekdayGroups.length) {
+      const residue = body.replace(weekdayRegex, "").replace(/\b(?:and|or)\b/gi, "").replace(/[,&/\s]/g, "");
+      if (residue) continue;
+      for (const group of weekdayGroups) {
+        const dates = datesForNfaaWeekday(group[1], eventDates.date, eventDates.endDate);
+        const parsedTimes = parseNfaaTimeList(group[2]);
+        if (dates.length !== 1 || !parsedTimes) { parsed = []; break; }
+        parsedTimes.times.forEach((time, index) => parsed.push({
+          date: dates[0],
+          label: parsedTimes.alternative
+            ? `Shooting Line (alternative session ${index + 1} of ${parsedTimes.times.length})`
+            : parsedTimes.times.length > 1 ? `Shooting Line (line ${index + 1} of ${parsedTimes.times.length})` : "Shooting Line",
+          startTime: time,
+        }));
+      }
+    } else {
+      const explicit = body.match(new RegExp(`^(${SCHEDULE_TIME_SOURCE})\\s+on\\s+(.+)$`, "i"));
+      if (!explicit) continue;
+      const weekdayRegex = new RegExp(`\\b(${WEEKDAYS.join("|")})\\b`, "gi");
+      const weekdayParts = [...explicit[2].matchAll(weekdayRegex)];
+      if (weekdayParts.length) {
+        const residue = explicit[2].replace(weekdayRegex, "").replace(/\b(?:and\/or|and|or)\b/gi, "").replace(/[,&/\s]/g, "");
+        const time = parseNfaaScheduleTime(explicit[1]);
+        if (residue || !time) continue;
+        const alternative = /\band\/or\b/i.test(explicit[2]);
+        for (const part of weekdayParts) {
+          const dates = datesForNfaaWeekday(part[1], eventDates.date, eventDates.endDate);
+          if (dates.length !== 1) { parsed = []; break; }
+          parsed.push({
+            date: dates[0],
+            label: alternative ? `Shooting Line (alternative: ${explicit[2].trim()})` : `Shooting Line (${part[1]})`,
+            startTime: time,
+          });
+        }
+        if (parsed.length) {
+          schedule.push(...parsed);
+          representedClauses.push(match[0]);
+        }
+        continue;
+      }
+      const dateRegex = /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:,?\s+(\d{4}))?/gi;
+      const dateParts = [...explicit[2].matchAll(dateRegex)];
+      const residue = explicit[2].replace(dateRegex, "").replace(/\b(?:and\/or|and|or)\b/gi, "").replace(/[,&/\s]/g, "");
+      const time = parseNfaaScheduleTime(explicit[1]);
+      if (!dateParts.length || residue || !time) continue;
+      const alternative = /\band\/or\b/i.test(explicit[2]);
+      for (const part of dateParts) {
+        const resolvedDate = resolveNfaaMonthDay(part[1], part[2], part[3], eventDates);
+        const sourceDate = `${part[1]} ${part[2]}${part[3] ? `, ${part[3]}` : ""}`;
+        parsed.push({
+          ...(resolvedDate ? { date: resolvedDate } : {}),
+          label: alternative ? `Shooting Line (alternative: ${explicit[2].trim()})` : `Shooting Line (${sourceDate})`,
+          startTime: time,
+        });
+      }
+    }
+    if (parsed.length) {
+      schedule.push(...parsed);
+      representedClauses.push(match[0]);
+    }
+  }
+
+  const doorsRegex = new RegExp(`((?:The\\s+)?doors\\s+(?:will\\s+)?open(?:s)?\\s+at\\s+(${SCHEDULE_TIME_SOURCE})([^.]*))\\.`, "gi");
+  for (const match of description.matchAll(doorsRegex)) {
+    const suffix = match[3].trim();
+    let qualifier = "";
+    if (/^for\s+warm\s*[- ]?up\s+and\s+check\s*[- ]?in$/i.test(suffix)) qualifier = " (warm-up and check-in)";
+    else if (/^both days$/i.test(suffix)) qualifier = " (both days)";
+    else if (suffix) continue;
+    const startTime = parseNfaaScheduleTime(match[2]);
+    if (!startTime) continue;
+    let dates = [];
+    if (/^both days$/i.test(suffix) && /^\d{4}-\d{2}-\d{2}$/.test(eventDates.date || "") && /^\d{4}-\d{2}-\d{2}$/.test(eventDates.endDate || "")) {
+      const from = new Date(`${eventDates.date}T00:00:00.000Z`);
+      const to = new Date(`${eventDates.endDate}T00:00:00.000Z`);
+      if (Math.round((to - from) / 86400000) === 1) dates = [eventDates.date, eventDates.endDate];
+    }
+    if (dates.length) dates.forEach(date => schedule.push({ date, label: `Doors Open${qualifier}`, startTime }));
+    else schedule.push({ label: `Doors Open${qualifier}`, startTime });
+    if (!suffix || qualifier) representedClauses.push(match[0]);
+  }
+
+  const practiceRegex = new RegExp(`((?:New targets will go up|Targets go up) at (${SCHEDULE_TIME_SOURCE}) for the archers'? first official practice end)\\.`, "gi");
+  for (const match of description.matchAll(practiceRegex)) {
+    const startTime = parseNfaaScheduleTime(match[2]);
+    if (startTime) {
+      schedule.push({ label: "Targets Set for First Official Practice End", startTime });
+      representedClauses.push(match[0]);
+    }
+  }
+
+  return { schedule, representedClauses: [...new Set(representedClauses)] };
+}
+
+export function cleanNfaaDescriptionSchedule(description, schedule, representedClauses = []) {
+  if (typeof description !== "string" || !Array.isArray(schedule) || !schedule.length) return description ?? null;
+  const validDate = value => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  const validTime = value => typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  const complete = schedule.every(entry => entry && typeof entry === "object" && typeof entry.label === "string" && entry.label.trim()
+    && (entry.date == null || validDate(entry.date))
+    && (entry.startTime == null || validTime(entry.startTime))
+    && (entry.endTime == null || validTime(entry.endTime))
+    && (validTime(entry.startTime) || validTime(entry.endTime)));
+  if (!complete) return description;
+  let cleaned = description;
+  for (const clause of representedClauses) if (clause) cleaned = cleaned.replace(clause, " ");
+  return clean(cleaned) || null;
+}
+
 function parseDate(value) {
   const match = clean(value).match(/^([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})$/);
   if (!match) return null;
@@ -50,7 +301,7 @@ function parseCalendarText(value) {
   return { date, endDate, eventTitle: clean(match[3]).replace(/\s*,\s*$/, ""), city: null, state: null };
 }
 
-export function parseNfaaEventDetails(html) {
+export function parseNfaaEventDetails(html, eventDates = {}) {
   const $ = cheerio.load(html);
   $("script,style,noscript").remove();
   const body = clean($("body").text());
@@ -60,6 +311,32 @@ export function parseNfaaEventDetails(html) {
   };
   const hostName = between("Host Name", "Address");
   const rawAddress = between("Address", "Primary Contact Phone");
+  const aboutHeading = $("h2").filter((_, element) => clean($(element).text()).toLowerCase() === "about the event").first();
+  const description = aboutHeading.length
+    ? aboutHeading.nextUntil("h2").filter("p").map((_, element) => clean($(element).text())).get().filter(Boolean).join(" ") || null
+    : null;
+  const scheduleExtraction = extractNfaaSchedule(description, eventDates);
+  const titleEvidence = clean($("h1").first().text()).split(/\s+-\s+/)[0];
+  const sourceEvidence = `${titleEvidence} ${description || ""}`;
+  const shootType = [];
+  if (/\b3d\b/i.test(sourceEvidence)) shootType.push("3D");
+  if (/\bfield\s+(?:archery|round|shoot|tournament)\b/i.test(sourceEvidence)) shootType.push("Field");
+  if (/\bindoor\b/i.test(sourceEvidence) && /\b(?:target|300 round|blue and white|blue\/white)\b/i.test(sourceEvidence)) shootType.push("Indoor Target");
+  if (/\boutdoor target\b/i.test(sourceEvidence)) shootType.push("Outdoor Target");
+  const shootFormat = [];
+  if (/\bNFAA\s+300\s+(?:blue\s*(?:\/|and)\s*white\s+)?rounds?\b/i.test(sourceEvidence)) shootFormat.push("NFAA 300 Round");
+  if (/\bVegas\s+Round\b/i.test(sourceEvidence)) shootFormat.push("Vegas Round");
+  const feeMatch = sourceEvidence.match(/\bEntry Fee\s*:\s*([^\n|.;]+(?:\.[0-9]{2})?)/i);
+  const entryFee = feeMatch ? clean(feeMatch[1]) : null;
+  const registrationLink = $("body").find("a").filter((_, element) => /^(enter now|register now|registration)$/i.test(clean($(element).text()))).first();
+  const registrationHref = registrationLink.attr("href") || null;
+  let registrationUrl = null;
+  try {
+    if (!registrationHref) throw new Error("No registration URL");
+    const resolved = new URL(registrationHref, "https://nfaausa.com");
+    if (resolved.protocol === "https:" && !resolved.hostname.endsWith("nfaausa.com")) registrationUrl = resolved.toString();
+    else if (resolved.protocol === "https:") registrationUrl = resolved.toString();
+  } catch {}
   const locationHeading = $("h2").filter((_, element) => clean($(element).text()).toLowerCase() === "event location").first();
   const locationSection = locationHeading.closest(".eventInfo");
   const mapSrc = locationSection.find(".mapHolderNew iframe[src]").first().attr("src") || null;
@@ -85,7 +362,7 @@ export function parseNfaaEventDetails(html) {
       };
     }
   }
-  return { eventTitle: clean($("h1").first().text()) || null, hostName, rawAddress, eventLocation, mapCoordinates, body };
+  return { eventTitle: clean($("h1").first().text()) || null, hostName, rawAddress, eventLocation, mapCoordinates, description, shootType, shootFormat, entryFee, registrationUrl, schedule: scheduleExtraction.schedule, scheduleDescriptionSegments: scheduleExtraction.representedClauses, body };
 }
 
 export function parseNfaaEventMapCoordinates(mapSrc) {
@@ -303,6 +580,7 @@ export async function scrapeNfaaEvents({
   const programListings = [];
   const mergedRecords = [];
   const coordinateEvidenceBySourceId = new Map();
+  const scheduleClausesBySourceId = new Map();
   let detailCursor = 0;
   let detailCompleted = 0;
   const detailWorkers = Array.from({ length: Math.min(3, active.length) }, async () => {
@@ -310,7 +588,10 @@ export async function scrapeNfaaEvents({
       const record = active[detailCursor++];
       try {
         const detail = await axios.get(record.sourceUrl, { timeout: 20000, headers: { "User-Agent": "Mozilla/5.0 (compatible; DataScraper/2.0)" } });
-        const details = parseNfaaEventDetails(detail.data);
+        const details = parseNfaaEventDetails(detail.data, {
+          date: record.normalizedCandidate.date,
+          endDate: record.normalizedCandidate.endDate,
+        });
         const calendarTitle = record.normalizedCandidate.sname;
         if (details.eventTitle) record.normalizedCandidate.sname = details.eventTitle;
         if (details.eventLocation) {
@@ -322,6 +603,11 @@ export async function scrapeNfaaEvents({
           };
         }
         record.normalizedCandidate.source.relatedUrls = [SOURCE_URL, record.sourceUrl];
+        for (const field of ["description", "shootType", "shootFormat", "entryFee", "registrationUrl"]) {
+          if (details[field] != null && (!Array.isArray(details[field]) || details[field].length)) record.normalizedCandidate[field] = details[field];
+        }
+        if (details.schedule.length) record.normalizedCandidate.schedule = details.schedule;
+        if (details.scheduleDescriptionSegments.length) scheduleClausesBySourceId.set(String(record.sourceId), details.scheduleDescriptionSegments);
         record.hostName = details.hostName;
         record.rawEventAddress = details.rawAddress;
         record.details = details;
@@ -536,6 +822,7 @@ export async function scrapeNfaaEvents({
   const processedShoots = processShootCollections(validRecords, reviewRecords);
   validRecords.splice(0, validRecords.length, ...processedShoots.validRecords);
   reviewRecords.splice(0, reviewRecords.length, ...processedShoots.reviewRecords);
+  cleanValidatedNfaaDescriptions(validRecords, scheduleClausesBySourceId);
   moveInvalidCandidatesToReview(uniqueVenues, "Venue", reviewRecords);
   moveInvalidGroupsToReview(groupRecords, reviewRecords);
   if (apply && (uniqueVenues.length || groupRecords.length || validRecords.length)) {

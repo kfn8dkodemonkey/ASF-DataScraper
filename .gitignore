@@ -23,6 +23,7 @@ coverage/
 /db-exports/
 /mongo-exports/
 /backups/
+/scripts-2/migrations/backups/
 *.bson
 *.bson.gz
 *.archive
