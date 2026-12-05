@@ -1,18 +1,19 @@
 import mongoose from "mongoose";
 
-const isHttpUrl = value => {
-  if (typeof value !== "string" || !value.trim()) return false;
-  try { return ["http:", "https:"].includes(new URL(value).protocol); }
-  catch { return false; }
-};
+const DOCUMENT_EXTENSION = /\.(?:pdf|doc|docx|odt|rtf|ppt|pptx|odp|xls|xlsx|ods|csv|zip|7z|rar)(?:$|[/?#&])/i;
 
-/** Preserve legacy source URLs and support named rulebooks when a source gives a title. */
-export function isValidRuleBookEntry(entry) {
-  if (typeof entry === "string") return isHttpUrl(entry);
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-  return typeof entry.ruleName === "string" && Boolean(entry.ruleName.trim())
-    && isHttpUrl(entry.rulebookUrl)
-    && Object.keys(entry).every(key => key === "ruleName" || key === "rulebookUrl");
+/** A rulesUrl is a webpage link; official-site verification happens in the shared policy. */
+export function isValidRulesUrl(value) {
+  if (value === null || value === undefined) return true;
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) return false;
+    const decodedUrl = decodeURIComponent(url.href);
+    return !DOCUMENT_EXTENSION.test(decodedUrl);
+  } catch {
+    return false;
+  }
 }
 
 // V2 validation model for the existing canonical associations collection.
@@ -29,14 +30,13 @@ const AssociationV2Schema = new mongoose.Schema(
     state: { type: String, default: null },
     parentID: { type: String, default: null },
     inheritsRulesFromParent: { type: Boolean, default: false },
-    // Existing approved catalogs store bare URLs; source-titled rulebooks may
-    // use { ruleName, rulebookUrl }. Do not manufacture names for URL-only data.
-    ruleBooks: {
-      type: [mongoose.Schema.Types.Mixed],
-      default: [],
+    rulesUrl: {
+      type: String,
+      default: null,
+      trim: true,
       validate: {
-        validator: entries => Array.isArray(entries) && entries.every(isValidRuleBookEntry),
-        message: "ruleBooks entries must be source URLs or { ruleName, rulebookUrl } records",
+        validator: isValidRulesUrl,
+        message: "rulesUrl must be a verified HTTPS webpage URL or null; document downloads are not allowed",
       },
     },
     source: {

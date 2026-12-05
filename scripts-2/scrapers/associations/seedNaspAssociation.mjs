@@ -1,4 +1,5 @@
 import { runAssociationSeed } from "./association-seed-utils.mjs";
+import { ASSOCIATION_RULES_URLS } from "./association-rules-policy.mjs";
 
 export const NASP_ASSOCIATION = {
   AssocID: "NASP",
@@ -11,7 +12,7 @@ export const NASP_ASSOCIATION = {
   state: null,
   parentID: null,
   inheritsRulesFromParent: false,
-  ruleBooks: ["https://nasptournaments.org/rules/default.aspx"],
+  rulesUrl: ASSOCIATION_RULES_URLS.NASP,
   source: {
     name: "National Archery in the Schools Program",
     url: "https://www.naspschools.org/",

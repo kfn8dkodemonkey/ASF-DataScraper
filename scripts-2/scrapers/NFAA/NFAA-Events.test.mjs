@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canonicalNfaaOrganizerId, fetchNfaaCalendarHtml, normalizeNfaaCalendar, parseNfaaEventDetails, parseNfaaEventMapCoordinates, scrapeNfaaEvents, verifyNfaaDestinationEvidence } from "./NFAA-Events.mjs";
+import { canonicalNfaaOrganizerId, cleanNfaaDescriptionRedundancy, cleanNfaaDescriptionSchedule, extractNfaaSchedule, fetchNfaaCalendarHtml, normalizeNfaaCalendar, parseNfaaEventDetails, parseNfaaEventMapCoordinates, scrapeNfaaEvents, verifyNfaaDestinationEvidence } from "./NFAA-Events.mjs";
 import { geocodeShootLocations, resolveLocationCoordinates } from "../../location-utils.mjs";
 
 test("NFAA organizer is mapped only from an explicit canonical Host Name", () => {
@@ -98,6 +98,151 @@ test("NFAA event 38634 detail page confirms host contact and physical location f
   });
 });
 
+test("NFAA event detail extracts only explicit occurrence fields and a designated registration link", () => {
+  const detail = parseNfaaEventDetails(`
+    <h1>Great Lakes Indoor Sectionals &amp; National Series 2027</h1>
+    <div class="eventInfo"><h2>About the Event</h2><p>The format consists of the best one of two NFAA 300 blue/white rounds.</p><p>A $15 late fee applies after the early registration deadline.</p></div>
+    <div class="eventInfo"><h2>General Information</h2><a href="https://nfaausa.sport80.com/public/wizard/e/38627">Enter Now</a></div>
+    <div class="eventInfo"><h2>Event Location</h2></div>`);
+  assert.match(detail.description, /best one of two NFAA 300 blue\/white rounds/i);
+  assert.deepEqual(detail.shootType, ["Indoor Target"]);
+  assert.deepEqual(detail.shootFormat, ["NFAA 300 Round"]);
+  assert.equal(detail.entryFee, null, "a late fee is not the event entry fee");
+  assert.equal(detail.registrationUrl, "https://nfaausa.sport80.com/public/wizard/e/38627");
+});
+
+test("NFAA description cleanup removes only complete sentences exactly represented by validated fields", () => {
+  const description = "Discipline: Indoor Target. The two-round scoring rules determine the sectional ranking. Format: NFAA 300 Round. Entry fee: $25 per archer. Registration URL: https://register.example/event/1.";
+  const cleaned = cleanNfaaDescriptionRedundancy(description, {
+    shootType: ["Indoor Target"],
+    shootFormat: ["NFAA 300 Round"],
+    entryFee: "$25 per archer",
+    registrationUrl: "https://register.example/event/1",
+  });
+  assert.equal(cleaned, "The two-round scoring rules determine the sectional ranking.");
+});
+
+test("NFAA description cleanup preserves schedule, late fees, and narrative that adds meaning", () => {
+  const description = "Discipline: Indoor Target. Archers may shoot one or two rounds, and only the highest score counts. Shooting line times are 10am on January 16 and/or January 23. Doors open at 9:30am. A $15 late fee applies after the early registration deadline. Format: NFAA 300 Round with blue/white targets.";
+  const cleaned = cleanNfaaDescriptionRedundancy(description, {
+    shootType: ["Indoor Target"],
+    shootFormat: ["NFAA 300 Round"],
+    entryFee: null,
+  });
+  assert.equal(cleaned, "Archers may shoot one or two rounds, and only the highest score counts. Shooting line times are 10am on January 16 and/or January 23. Doors open at 9:30am. A $15 late fee applies after the early registration deadline. Format: NFAA 300 Round with blue/white targets.");
+});
+
+test("NFAA description cleanup requires valid structured values and leaves compound statements intact", () => {
+  const description = "Discipline: Indoor Target. Format: NFAA 300 Round; each archer may shoot twice.";
+  assert.equal(cleanNfaaDescriptionRedundancy(description, { shootType: "Indoor Target", shootFormat: ["NFAA 300 Round"] }), description);
+});
+
+test("NFAA description cleanup preserves unsupported narrative and source qualifiers", () => {
+  const examples = [
+    "Archers may shoot one or two rounds; only the highest score determines the sectional ranking.",
+    "Shooting line times are 10am on January 16 and/or January 23.",
+    "A $15 late fee applies after the early registration deadline.",
+  ];
+  for (const description of examples) {
+    assert.equal(cleanNfaaDescriptionRedundancy(description, {
+      shootType: ["Indoor Target"],
+      shootFormat: ["NFAA 300 Round"],
+      entryFee: null,
+    }), description);
+  }
+});
+
+test("explicit entry fee extraction remains separate from late-registration surcharge", () => {
+  const detail = parseNfaaEventDetails(`
+    <h1>Indoor Shoot</h1>
+    <div class="eventInfo"><h2>About the Event</h2><p>Entry Fee: $25 per archer. A $15 late fee applies after the deadline.</p></div>`);
+  assert.equal(detail.entryFee, "$25 per archer");
+  assert.match(detail.description, /\$15 late fee/i);
+});
+
+test("NFAA schedule parser extracts a single-day schedule and multiple lines with local HH:mm values", () => {
+  const extracted = extractNfaaSchedule("Shooting line times are Saturday (9am, 12pm).", {
+    date: "2027-01-16", endDate: "2027-01-16",
+  });
+  assert.deepEqual(extracted.schedule, [
+    { date: "2027-01-16", label: "Shooting Line (line 1 of 2)", startTime: "09:00" },
+    { date: "2027-01-16", label: "Shooting Line (line 2 of 2)", startTime: "12:00" },
+  ]);
+  assert.deepEqual(extracted.representedClauses, ["Shooting line times are Saturday (9am, 12pm)."]);
+});
+
+test("NFAA schedule parser maps multi-day weekdays to dates and keeps sessions as separate entries", () => {
+  const extracted = extractNfaaSchedule("Shooting line times are Friday (6:00pm), Saturday (9am, 12:30pm), and Sunday (9am, 12:30pm).", {
+    date: "2027-01-15", endDate: "2027-01-17",
+  });
+  assert.deepEqual(extracted.schedule, [
+    { date: "2027-01-15", label: "Shooting Line", startTime: "18:00" },
+    { date: "2027-01-16", label: "Shooting Line (line 1 of 2)", startTime: "09:00" },
+    { date: "2027-01-16", label: "Shooting Line (line 2 of 2)", startTime: "12:30" },
+    { date: "2027-01-17", label: "Shooting Line (line 1 of 2)", startTime: "09:00" },
+    { date: "2027-01-17", label: "Shooting Line (line 2 of 2)", startTime: "12:30" },
+  ]);
+});
+
+test("NFAA schedule parser preserves optional weekdays and alternative sessions", () => {
+  const days = extractNfaaSchedule("Shooting line times are 6:30pm on Wednesday and Thursday.", {
+    date: "2027-01-13", endDate: "2027-01-14",
+  });
+  assert.deepEqual(days.schedule, [
+    { date: "2027-01-13", label: "Shooting Line (Wednesday)", startTime: "18:30" },
+    { date: "2027-01-14", label: "Shooting Line (Thursday)", startTime: "18:30" },
+  ]);
+
+  const sessions = extractNfaaSchedule("Shooting line times are Saturday (9am or 12pm).", {
+    date: "2027-01-16", endDate: "2027-01-16",
+  });
+  assert.deepEqual(sessions.schedule.map(entry => entry.label), [
+    "Shooting Line (alternative session 1 of 2)",
+    "Shooting Line (alternative session 2 of 2)",
+  ]);
+});
+
+test("NFAA schedule parser preserves alternative dates and explicitly worded doors/practice times", () => {
+  const description = "Shooting line times are 10am on January 16 and/or January 23. The doors will open at 9:30am for warm up and check in. New targets will go up at 10am for the archers first official practice end. Archers may shoot one or two rounds. A $15 late fee applies after the early registration deadline.";
+  const extracted = extractNfaaSchedule(description, { date: "2027-01-16", endDate: "2027-01-23" });
+  assert.deepEqual(extracted.schedule, [
+    { date: "2027-01-16", label: "Shooting Line (alternative: January 16 and/or January 23)", startTime: "10:00" },
+    { date: "2027-01-23", label: "Shooting Line (alternative: January 16 and/or January 23)", startTime: "10:00" },
+    { label: "Doors Open (warm-up and check-in)", startTime: "09:30" },
+    { label: "Targets Set for First Official Practice End", startTime: "10:00" },
+  ]);
+  const cleaned = cleanNfaaDescriptionSchedule(description, extracted.schedule, extracted.representedClauses);
+  assert.equal(cleaned, "Archers may shoot one or two rounds. A $15 late fee applies after the early registration deadline.");
+  assert.match(extracted.schedule[0].label, /and\/or/);
+  assert.ok(extracted.schedule.every(entry => entry.startTime && !entry.endTime));
+});
+
+test("NFAA schedule parser leaves ambiguous and relative schedules in the description", () => {
+  const description = "Shooting line times are Wednesday (6pm). Doors open 30 minutes prior to each line time.";
+  const extracted = extractNfaaSchedule(description, { date: "2027-01-13", endDate: "2027-01-20" });
+  assert.deepEqual(extracted.schedule, []);
+  assert.deepEqual(extracted.representedClauses, []);
+  assert.equal(cleanNfaaDescriptionSchedule(description, extracted.schedule, extracted.representedClauses), description);
+});
+
+test("NFAA detail parser extracts and cleans fully represented schedule clauses but keeps rule context", () => {
+  const detail = parseNfaaEventDetails(`
+    <h1>Indoor Sectional</h1>
+    <div class="eventInfo"><h2>About the Event</h2><p>Shooting line times are Saturday (9am, 12pm).</p><p>Archers may shoot one or two rounds.</p></div>`, {
+    date: "2027-01-16", endDate: "2027-01-16",
+  });
+  assert.equal(detail.description, "Shooting line times are Saturday (9am, 12pm). Archers may shoot one or two rounds.");
+  assert.equal(cleanNfaaDescriptionSchedule(detail.description, detail.schedule, detail.scheduleDescriptionSegments), "Archers may shoot one or two rounds.");
+});
+
+test("NFAA parser does not infer type, fee, or registration from missing evidence", () => {
+  const detail = parseNfaaEventDetails(`<h1>Club Shoot</h1><div class="eventInfo"><h2>About the Event</h2><p>Details coming soon.</p></div>`);
+  assert.deepEqual(detail.shootType, []);
+  assert.deepEqual(detail.shootFormat, []);
+  assert.equal(detail.entryFee, null);
+  assert.equal(detail.registrationUrl, null);
+});
+
 test("NFAA location parser uses only the Event Location map embed", () => {
   const detail = parseNfaaEventDetails(`
     <div class="eventInfo"><h2>About the Event</h2><iframe src="https://www.google.com/maps/embed/v1/place?q=10,20"></iframe></div>
@@ -137,7 +282,10 @@ test("official map coordinates match the seven previously discrepant NFAA events
 test("official event-map coordinates override cached geocoding without changing organizer or event identity", async () => {
   const cached = await resolveLocationCoordinates({
     address: "23655 FM 306", city: "Canyon Lake", state: "TX",
-  }, { skipUncachedGeocoding: true });
+  }, {
+    skipUncachedGeocoding: true,
+    coordinateCache: new Map([["address|23655 fm 306, canyon lake, tx, usa", { lat: 29.9441253, lng: -98.3517184 }]]),
+  });
   assert.deepEqual(cached, { lat: 29.9441253, lng: -98.3517184 });
   const mapLocation = {
     name: null, address: "23655 FM 306", city: "Canyon Lake", state: "TX", zip: "78133",

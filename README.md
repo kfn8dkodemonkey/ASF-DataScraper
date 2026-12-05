@@ -43,6 +43,15 @@ remain independent. Destination classification requires an approved canonical
 Destination group or verified standalone allowlist evidence. See the
 [complete V2 contract](scripts-2/PROCESSING-CONTRACT.md).
 
+Association records expose one nullable `rulesUrl` linking to the Association's
+official rules webpage. The page may link to individual rules or PDFs; those
+documents, rule titles, versions, and rulebook arrays are not stored in V2.
+The removed `ruleBooks` field in existing development records requires the
+separately approved migration proposal at
+[`scripts-2/migrations/association-rules-url-migration-proposal-2026-11-20.json`](scripts-2/migrations/association-rules-url-migration-proposal-2026-11-20.json).
+The Gatsby frontend must adopt `rulesUrl` after the database migration is
+approved and completed.
+
 ## Installation and configuration
 
 Requires Node.js and npm. Install the locked dependencies with:
@@ -68,12 +77,18 @@ npm run scrape:asa-dest
 npm run preview:all
 npm run validate:v2
 npm run validate:reports
+npm test
 ```
 
 Previews fetch source sites and may perform permitted geocoding; they generate
 local review reports and caches. `preview:all` runs all configured previews in
 sequence. `validate:v2` uses synthetic fixtures and does not connect to
-MongoDB. The package currently has no unified `npm test` script.
+MongoDB. `npm test` runs the V2 test suite under `scripts-2/` using Node's
+built-in test runner; it excludes legacy paths. GitHub Actions runs the same
+suite on pull requests targeting `main` and pushes to `develop`, using the
+locked npm dependencies and Node.js 24.11.0. CI validates fixture-based V2
+behavior only: it does not verify live source availability, connect to
+MongoDB, import records, or deploy the project.
 
 ## Dashboard direction
 

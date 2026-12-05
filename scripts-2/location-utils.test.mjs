@@ -7,7 +7,10 @@ test("cached-only geocoding uses existing city coordinates after an uncached add
     address: "uncached fixture address 774201",
     city: "Albertville",
     state: "AL",
-  }, { skipUncachedGeocoding: true });
+  }, {
+    skipUncachedGeocoding: true,
+    coordinateCache: new Map([["city|albertville|al", { lat: 34.2676, lng: -86.2089 }]]),
+  });
   assert.ok(Number.isFinite(result?.lat));
   assert.ok(Number.isFinite(result?.lng));
 });

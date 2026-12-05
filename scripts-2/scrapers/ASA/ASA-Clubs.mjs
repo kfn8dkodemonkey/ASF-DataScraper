@@ -9,6 +9,7 @@ import { DATABASE_TARGETS, SCRAPER_DATABASE_NAME } from "../../database-config.m
 import { insertOnlyCollection, structuralVenueId } from "../../insert-only.mjs";
 import { geocodeVenueLocations } from "../../location-utils.mjs";
 import { processVenueCollections } from "../../shoot-processing.mjs";
+import { ASSOCIATION_RULES_URLS } from "../associations/association-rules-policy.mjs";
 
 const BASE_URL = "https://asaarchery.com";
 const CLUBS_URL = `${BASE_URL}/federation-clubs/clubs/`;
@@ -173,7 +174,7 @@ async function ensureAssociation() {
     state: null,
     parentID: null,
     inheritsRulesFromParent: false,
-    ruleBooks: ["https://asaarchery.com/rules/asa-pro-am-rules/", "https://asaarchery.com/rules/"],
+    rulesUrl: ASSOCIATION_RULES_URLS.ASA,
     source: { name: "Archery Shooters Association", url: BASE_URL, externalId: ASSOCIATION_ID },
     createdAt: now,
   };

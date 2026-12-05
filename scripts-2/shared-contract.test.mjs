@@ -34,6 +34,76 @@ test("shared Shoot processor normalizes, classifies, derives duration and preser
   assert.equal(result.candidate.classificationEvidence.eventLevel, "State");
 });
 
+test("shared Shoot processor accepts and normalizes the five approved optional fields", () => {
+  const result = processShootCandidate(fixture({
+    description: "  Two NFAA 300 rounds. ",
+    shootType: [" Indoor Target ", "Indoor Target"],
+    shootFormat: [" NFAA 300 Round "],
+    entryFee: " $25 adult; $15 youth ",
+    registrationUrl: " https://register.example/event/1 ",
+  }));
+  assert.equal(result.status, "ready");
+  assert.equal(result.candidate.description, "Two NFAA 300 rounds.");
+  assert.deepEqual(result.candidate.shootType, ["Indoor Target"]);
+  assert.deepEqual(result.candidate.shootFormat, ["NFAA 300 Round"]);
+  assert.equal(result.candidate.entryFee, "$25 adult; $15 youth");
+  assert.equal(result.candidate.registrationUrl, "https://register.example/event/1");
+  const Shoot = mongoose.model("V2ShootOptionalFieldsContractTest", ShootV2Schema);
+  const doc = new Shoot({ ...result.candidate, isVerified: false, isLeague: false });
+  assert.equal(doc.validateSync(), undefined);
+});
+
+test("shared Shoot processor normalizes and validates occurrence schedule entries", () => {
+  const result = processShootCandidate(fixture({
+    schedule: [
+      { date: " 2027-05-01 ", label: " Shooting Line ", startTime: "9:00 am" },
+      { date: "2027-05-02", label: "Doors Open", endTime: "08:30" },
+    ],
+  }));
+  assert.equal(result.status, "ready");
+  assert.deepEqual(result.candidate.schedule, [
+    { date: "2027-05-01", label: "Shooting Line", startTime: "09:00" },
+    { date: "2027-05-02", label: "Doors Open", endTime: "08:30" },
+  ]);
+  const Shoot = mongoose.model("V2ShootScheduleContractTest", ShootV2Schema);
+  assert.equal(new Shoot({ ...result.candidate, isVerified: false, isLeague: false }).validateSync(), undefined);
+
+  const legacyCandidate = processShootCandidate(fixture()).candidate;
+  const legacy = new Shoot({ ...legacyCandidate, isVerified: false, isLeague: false });
+  assert.equal(legacy.validateSync(), undefined, "existing Shoots without schedule remain schema-valid");
+});
+
+test("schedule validation rejects missing or malformed dates, labels, and times", async () => {
+  const result = processShootCandidate(fixture({
+    schedule: [
+      { date: "2027-02-30", label: " ", startTime: "25:00" },
+      { label: "Registration" },
+    ],
+  }));
+  assert.equal(result.status, "needs_review");
+  assert.ok(result.reasons.some(reason => reason.includes("date must use YYYY-MM-DD")));
+  assert.ok(result.reasons.some(reason => reason.includes("label is required")));
+  assert.ok(result.reasons.some(reason => reason.includes("startTime must use local HH:mm")));
+  assert.ok(result.reasons.some(reason => reason.includes("at least one valid")));
+
+  const Shoot = mongoose.model("V2ShootInvalidScheduleContractTest", ShootV2Schema);
+  const invalidCandidate = processShootCandidate(fixture({ schedule: [{ label: "Activity" }] })).candidate;
+  const doc = new Shoot({ ...invalidCandidate, isVerified: false, isLeague: false });
+  await assert.rejects(doc.validate(), error => Boolean(error.errors?.["schedule.0.startTime"]));
+});
+
+test("shared Shoot validation rejects malformed optional field shapes and insecure registration links", () => {
+  const result = processShootCandidate(fixture({
+    shootType: "Indoor Target",
+    shootFormat: [""],
+    registrationUrl: "http://register.example/event/1",
+  }));
+  assert.equal(result.status, "needs_review");
+  assert.ok(result.reasons.some(reason => reason.includes("shootType")));
+  assert.equal(result.candidate.shootFormat, undefined, "empty optional arrays are omitted");
+  assert.ok(result.reasons.some(reason => reason.includes("HTTPS")));
+});
+
 test("incomplete identity is classified and routed to review without fabricating IDs", () => {
   const result = processShootCandidate(fixture({ venueId: null, shootId: undefined }), { classificationEvidence: { eventLevel: "State" } });
   assert.equal(result.status, "needs_review");
