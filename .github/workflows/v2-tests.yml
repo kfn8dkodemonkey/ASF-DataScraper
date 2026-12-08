@@ -6,6 +6,7 @@ on:
       - main
   push:
     branches:
+      - main
       - develop
 
 permissions:
@@ -30,3 +31,5 @@ jobs:
         run: npm ci
       - name: Run V2 tests
         run: npm test
+      - name: Validate V2 schemas
+        run: npm run validate:v2
