@@ -331,7 +331,8 @@ export async function scrapeAsaDest({
       finally { await mongoose.disconnect(); }
     }
   }
-  const report = { scraperName: "ASA-Dest", sourceUrl: SOURCE_URL, runTimestamp: new Date().toISOString(), databaseTarget: "ASFinder-Dev", apply, geocodingMode: skipUncachedGeocoding ? "cached_only_preview" : "normal", counts: { scanned: records.length + discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processed.destinationReviewRecords.length, discarded: discardedRecords.length, written }, validRecords, reviewRecords, destinationReviewRecords: processed.destinationReviewRecords, discardedRecords };
+  discardedRecords.push(...processed.expiredRecords);
+  const report = { scraperName: "ASA-Dest", sourceUrl: SOURCE_URL, runTimestamp: new Date().toISOString(), databaseTarget: "ASFinder-Dev", apply, geocodingMode: skipUncachedGeocoding ? "cached_only_preview" : "normal", counts: { scanned: records.length + discardedRecords.length - processed.expiredRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processed.destinationReviewRecords.length, discarded: discardedRecords.length, expired: processed.expiredRecords.length, written }, validRecords, reviewRecords, destinationReviewRecords: processed.destinationReviewRecords, discardedRecords };
   const reports = await writeReport(report);
   console.log(JSON.stringify({ ...report.counts, reports }, null, 2));
   return report;

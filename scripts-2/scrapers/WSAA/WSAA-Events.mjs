@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import mongoose from "mongoose";
 import { insertOnly } from "../../insert-only.mjs";
+import { localDateOnly } from "../../shoot-expiration.mjs";
 import { fileURLToPath } from "node:url";
 import ShootV2Schema from "../../models/ShootV2Schema.mjs";
 import VenueV2Schema from "../../models/VenueV2Schema.mjs";
@@ -183,7 +184,7 @@ export function normalizeWsaaEventPages(pages, { now = new Date() } = {}) {
       reviewRecords.push(record);
       continue;
     }
-    if ((detail.endDate || detail.date) < now.toISOString().slice(0, 10)) {
+    if ((detail.endDate || detail.date) < localDateOnly(now)) {
       discardedRecords.push({ ...record, status: "discarded", reasons: ["Event has ended"], sourceUrl: url, sourceId: detail.id });
       continue;
     }
@@ -278,14 +279,15 @@ export async function scrapeWsaaEvents({ applyRequested = process.argv.includes(
       valid: validRecords.length,
       needsReview: reviewRecords.length,
       destinationReview: processed.destinationReviewRecords.length,
-      discarded: parsed.discardedRecords.length,
+      discarded: parsed.discardedRecords.length + processed.expiredRecords.length,
+      expired: processed.expiredRecords.length,
       detailPagesRestricted: parsed.discardedRecords.filter((record) => record.raw?.fetchStatus === "authorization-required").length,
       written,
     },
     validRecords: validRecords.map((record) => record.normalizedCandidate),
     reviewRecords,
     destinationReviewRecords: processed.destinationReviewRecords,
-    discardedRecords: parsed.discardedRecords,
+    discardedRecords: [...parsed.discardedRecords, ...processed.expiredRecords],
   };
   const reports = await writeReports(report);
   console.log(JSON.stringify({ ...report.counts, reports, databaseTarget: report.databaseTarget, apply: report.apply }, null, 2));

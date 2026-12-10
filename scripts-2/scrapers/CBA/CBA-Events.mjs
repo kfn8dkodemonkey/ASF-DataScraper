@@ -5,6 +5,7 @@ import path from "node:path";
 import mongoose from "mongoose";
 import { load } from "cheerio";
 import { structuralId, structuralShootId, structuralVenueId, insertOnly, assignMultiLocationIds } from "../../insert-only.mjs";
+import { localDateOnly } from "../../shoot-expiration.mjs";
 import { fileURLToPath } from "node:url";
 import ShootV2Schema from "../../models/ShootV2Schema.mjs";
 import VenueV2Schema from "../../models/VenueV2Schema.mjs";
@@ -389,7 +390,7 @@ export async function scrapeCbaEvents({ applyRequested = process.argv.includes("
     if (record.normalizedCandidate) applyEventClassification(record.normalizedCandidate);
   }
   const candidates = normalized.candidates;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateOnly();
   const active = candidates.filter(({ normalizedCandidate }) => (normalizedCandidate.endDate || normalizedCandidate.date) >= today);
   const expired = candidates.filter(({ normalizedCandidate }) => (normalizedCandidate.endDate || normalizedCandidate.date) < today)
     .map((record) => ({ ...record, status: "discarded", reasons: ["Event has ended"] }));
@@ -432,7 +433,7 @@ export async function scrapeCbaEvents({ applyRequested = process.argv.includes("
     reviewRecords.push(...rejected);
   }
   const runTimestamp = new Date().toISOString();
-  const discardedRecords = [...normalized.discardedRecords, ...expired];
+  const discardedRecords = [...normalized.discardedRecords, ...expired, ...processed.expiredRecords];
   const sourceEvidenceCounts = {
     cbaDetailPagesVerified: enrichedPayload.filter(item => item.detailStatus === "verified").length,
     linkedOrganizerPagesVerified: enrichedPayload.filter(item => item.organizerPageStatus === "verified").length,
@@ -442,7 +443,7 @@ export async function scrapeCbaEvents({ applyRequested = process.argv.includes("
   const report = {
     scraperName: "CBA-Events-V2", sourceUrl: SOURCE_URL, runTimestamp,
     databaseTarget: "ASFinder-Dev", apply: applyRequested,
-    counts: { scanned: candidates.length + normalized.reviewRecords.length + normalized.discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processed.destinationReviewRecords.length, discarded: discardedRecords.length, nonShootExcluded: normalized.discardedRecords.filter(record => record.reasons?.[0]?.includes("is not a Shoot")).length, ...sourceEvidenceCounts, written },
+    counts: { scanned: candidates.length + normalized.reviewRecords.length + normalized.discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processed.destinationReviewRecords.length, discarded: discardedRecords.length, expired: expired.length + processed.expiredRecords.length, nonShootExcluded: normalized.discardedRecords.filter(record => record.reasons?.[0]?.includes("is not a Shoot")).length, ...sourceEvidenceCounts, written },
     validRecords: validRecords.map((record) => record.normalizedCandidate), reviewRecords, destinationReviewRecords: processed.destinationReviewRecords, discardedRecords,
   };
   const reports = await writeReports(report);

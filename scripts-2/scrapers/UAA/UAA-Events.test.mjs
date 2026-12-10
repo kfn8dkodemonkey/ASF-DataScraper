@@ -45,7 +45,7 @@ test("keeps incomplete UAA candidates reviewable and never infers UAA as organiz
     assert.match(record.reasons.join(" "), /organizing Venue/);
     assert.match(record.reasons.join(" "), /Physical site name is identified/);
   }
-  const processed = processShootCollections([], candidates);
+  const processed = processShootCollections([], candidates, { today: "2026-11-13" });
   assert.equal(processed.reviewRecords.length, 4);
   for (const record of processed.reviewRecords) {
     assert.equal(record.normalizedCandidate.eventType, "local");

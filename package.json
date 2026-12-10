@@ -19,7 +19,8 @@
     "scrape:usaa": "node ./scripts-2/scrapers/USAA/USAA-Events.mjs",
     "scrape:wsaa": "node ./scripts-2/scrapers/WSAA/WSAA-Events.mjs",
     "validate:reports": "node ./scripts-2/validate-review-reports.mjs",
-    "preview:all": "node ./scripts-2/run-all-previews.mjs"
+    "preview:all": "node ./scripts-2/run-all-previews.mjs",
+    "cleanup:expired-shoots": "node ./scripts-2/cleanup-expired-shoots.mjs"
   },
   "keywords": [],
   "author": "",
