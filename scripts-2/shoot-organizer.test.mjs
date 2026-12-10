@@ -135,3 +135,39 @@ test("insert-only duplicate remains unchanged and is never updated", async () =>
   assert.equal(model.createCalls, 1);
   assert.equal(model.updateCalls, 0);
 });
+
+test("repeated shared Shoot persistence runs keep one record and never refresh it", async () => {
+  const association = { AssocID: "NFAA" };
+  const candidate = processShootCandidate(makeShoot({ venueId: null, associationId: "NFAA", shootId: undefined })).candidate;
+  let stored = null;
+  const model = {
+    db: {
+      collection: name => ({
+        findOne: async query => name === "associations" && query.AssocID === association.AssocID ? association : null,
+        find: () => ({ toArray: async () => [association] }),
+      }),
+    },
+    find: query => ({ lean: async () => [] }),
+    findOne: query => ({ lean: async () => stored?.shootId === query.shootId ? structuredClone(stored) : null }),
+    async create(value) {
+      if (stored) {
+        const error = new Error("duplicate key");
+        error.code = 11000;
+        throw error;
+      }
+      stored = structuredClone(value);
+    },
+    updateCalls: 0,
+  };
+
+  const first = await insertOnly(model, { shootId: candidate.shootId }, candidate, "Shoot");
+  const original = structuredClone(stored);
+  const secondCandidate = { ...candidate, description: "Changed source description" };
+  const second = await insertOnly(model, { shootId: candidate.shootId }, secondCandidate, "Shoot");
+
+  assert.equal(first.inserted, true);
+  assert.equal(second.inserted, false);
+  assert.ok(second.differences.includes("description"));
+  assert.deepEqual(stored, original);
+  assert.equal(model.updateCalls, 0);
+});
