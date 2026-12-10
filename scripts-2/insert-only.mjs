@@ -3,6 +3,7 @@ import path from "node:path";
 import { resolveLocationCoordinates } from "./location-utils.mjs";
 import { applyEventClassification, validateV2Candidate } from "./candidate-validator.mjs";
 import { isValidShootId, shootIdBase } from "./shoot-id.mjs";
+import { shootExpiration } from "./shoot-expiration.mjs";
 async function geocodeLocation(location, label) {
   if (!location) return;
   if (Number.isFinite(location.lat) && Number.isFinite(location.lng)) return;
@@ -44,6 +45,9 @@ async function logCandidateFailure(label, filter, candidate, error) {
 }
 
 export async function insertOnly(Model, filter, candidate, label) {
+  if (label === "Shoot" && shootExpiration(candidate).status === "expired") {
+    return { inserted: false, expired: true, status: "expired", differences: [] };
+  }
   if (label === "Shoot") applyEventClassification(candidate);
   const required = label === "Venue"
     ? [candidate?.vname]

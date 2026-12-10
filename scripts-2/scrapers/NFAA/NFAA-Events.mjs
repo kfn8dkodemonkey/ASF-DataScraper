@@ -8,6 +8,7 @@ import { fetchNfaaClubs } from "./NFAA-ClubsShops.mjs";
 import { fetchNfaaRanges } from "./NFAA-Ranges.mjs";
 import { geocodeShootLocations } from "../../location-utils.mjs";
 import { structuralId, structuralShootId, structuralVenueId, sourceAssociationShootId, assignMultiLocationIds } from "../../insert-only.mjs";
+import { localDateOnly } from "../../shoot-expiration.mjs";
 import { moveInvalidCandidatesToReview, moveInvalidGroupsToReview, validateV2Candidate } from "../../candidate-validator.mjs";
 import { processShootCollections } from "../../shoot-processing.mjs";
 
@@ -558,7 +559,7 @@ export async function scrapeNfaaEvents({
   if (apply && skipUncachedGeocoding) throw new Error("NFAA_PREVIEW_SKIP_UNCACHED_GEOCODING is preview-only and cannot be used with --apply");
   const calendarHtml = await fetchNfaaCalendarHtml();
   const { candidates, reviewRecords: calendarReviewRecords, discardedRecords } = normalizeNfaaCalendar(calendarHtml);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateOnly();
   const limit = Math.max(1, Number.parseInt(process.env.NFAA_V2_PREVIEW_LIMIT || "100", 10) || 100);
   const activeCandidates = candidates.filter(({ normalizedCandidate }) => (normalizedCandidate.endDate || normalizedCandidate.date) >= today);
   const active = activeCandidates.slice(0, limit);
@@ -852,7 +853,7 @@ export async function scrapeNfaaEvents({
     sourceUrl: record.sourceUrl,
     ...(coordinateEvidenceBySourceId.get(String(record.sourceId || "")) || {}),
   }));
-  const report = { scraperName: "NFAA-Events-V2", sourceUrl: SOURCE_URL, runTimestamp: new Date().toISOString(), databaseTarget: "ASFinder-Dev", apply, previewLimit: limit, truncated, geocodingMode: skipUncachedGeocoding ? "cached_only_preview" : "normal", counts: { scanned: candidates.length + calendarReviewRecords.length + discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processedShoots.destinationReviewRecords.length, discarded: discardedRecords.length + expired.length, written, venuesWritten, groupsWritten }, validRecords, venueRecords: uniqueVenues, groupRecords, programListings, mergedRecords, coordinateEvidence: allCoordinateEvidence, reviewRecords, destinationReviewRecords: processedShoots.destinationReviewRecords, discardedRecords: [...discardedRecords, ...expired] };
+  const report = { scraperName: "NFAA-Events-V2", sourceUrl: SOURCE_URL, runTimestamp: new Date().toISOString(), databaseTarget: "ASFinder-Dev", apply, previewLimit: limit, truncated, geocodingMode: skipUncachedGeocoding ? "cached_only_preview" : "normal", counts: { scanned: candidates.length + calendarReviewRecords.length + discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processedShoots.destinationReviewRecords.length, discarded: discardedRecords.length + expired.length + processedShoots.expiredRecords.length, expired: expired.length + processedShoots.expiredRecords.length, written, venuesWritten, groupsWritten }, validRecords, venueRecords: uniqueVenues, groupRecords, programListings, mergedRecords, coordinateEvidence: allCoordinateEvidence, reviewRecords, destinationReviewRecords: processedShoots.destinationReviewRecords, discardedRecords: [...discardedRecords, ...expired, ...processedShoots.expiredRecords] };
   const reports = await writeReviewReport(report, "nfaa-events-review");
   console.log(JSON.stringify({ ...report.counts, reports, databaseTarget: report.databaseTarget, apply }, null, 2));
   return report;

@@ -1,6 +1,7 @@
 import { applyEventClassification, validateV2Candidate } from "./candidate-validator.mjs";
 import { structuralVenueId } from "./insert-only.mjs";
 import { shootIdBase } from "./shoot-id.mjs";
+import { localDateOnly, shootExpiration } from "./shoot-expiration.mjs";
 
 const cleanOptionalText = value => {
   if (typeof value !== "string") return value;
@@ -151,14 +152,25 @@ function processShootRecord(record, forceReview = false) {
 }
 
 /** Process both importable and already-incomplete Shoot records before reporting. */
-export function processShootCollections(validRecords = [], reviewRecords = []) {
-  const valid = [], review = [];
+export function processShootCollections(validRecords = [], reviewRecords = [], { today = localDateOnly() } = {}) {
+  const valid = [], review = [], expiredRecords = [];
+  const routeByExpiration = record => {
+    const candidate = record?.normalizedCandidate || record;
+    const expiration = shootExpiration(candidate, today);
+    if (expiration.status !== "expired") return false;
+    expiredRecords.push({ ...record, status: "discarded", reasons: [...new Set([...(record?.reasons || []), expiration.reason])] });
+    return true;
+  };
   for (const record of validRecords) {
+    if (routeByExpiration(record)) continue;
     const processed = processShootRecord(record);
     if (processed?.status === "needs_review") review.push(processed);
     else valid.push(processed);
   }
-  for (const record of reviewRecords) review.push(processShootRecord(record, true));
+  for (const record of reviewRecords) {
+    if (routeByExpiration(record)) continue;
+    review.push(processShootRecord(record, true));
+  }
   const destinationReviewRecords = [...valid, ...review]
     .filter(record => record?.classificationReviewFlags?.length)
     .map(record => {
@@ -170,7 +182,7 @@ export function processShootCollections(validRecords = [], reviewRecords = []) {
         flags: record.classificationReviewFlags,
       };
     });
-  return { validRecords: valid, reviewRecords: review, destinationReviewRecords };
+  return { validRecords: valid, reviewRecords: review, destinationReviewRecords, expiredRecords };
 }
 
 function processVenueRecord(record, forceReview = false) {

@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import mongoose from "mongoose";
 import { structuralId, structuralShootId, structuralVenueId, insertOnly, assignMultiLocationIds } from "../../insert-only.mjs";
+import { localDateOnly } from "../../shoot-expiration.mjs";
 import { fileURLToPath } from "node:url";
 import ShootV2Schema from "../../models/ShootV2Schema.mjs";
 import VenueV2Schema from "../../models/VenueV2Schema.mjs";
@@ -188,7 +189,7 @@ async function applyRecords(records) {
 
 export async function scrapeUaa({ apply = process.argv.includes("--apply"), now = new Date() } = {}) {
   const fetched = await fetchPages();
-  const parsed = normalizeUaaPages(fetched.pages, { now }), today = now.toISOString().slice(0, 10);
+  const parsed = normalizeUaaPages(fetched.pages, { now }), today = localDateOnly(now);
   const active = parsed.candidates.filter(({ normalizedCandidate }) => (normalizedCandidate.endDate || normalizedCandidate.date) >= today);
   const expired = parsed.candidates.filter(({ normalizedCandidate }) => (normalizedCandidate.endDate || normalizedCandidate.date) < today).map((record) => ({ ...record, status: "discarded", reasons: ["Event has ended"] }));
   const reviewRecords = [...parsed.reviewRecords, ...active.filter((record) => record.status !== "valid")];
@@ -206,9 +207,9 @@ export async function scrapeUaa({ apply = process.argv.includes("--apply"), now 
   }
   const report = {
     scraperName: "UAA-Events-V2", sourceUrl: SOURCE_URL, runTimestamp: now.toISOString(), databaseTarget: "ASFinder-Dev", apply,
-    counts: { calendarPagesFetched: fetched.calendarPagesFetched, eventLinksFound: fetched.eventLinksFound, scanned: parsed.candidates.length + parsed.reviewRecords.length + parsed.discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processed.destinationReviewRecords.length, discarded: parsed.discardedRecords.length + expired.length, written },
+    counts: { calendarPagesFetched: fetched.calendarPagesFetched, eventLinksFound: fetched.eventLinksFound, scanned: parsed.candidates.length + parsed.reviewRecords.length + parsed.discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processed.destinationReviewRecords.length, discarded: parsed.discardedRecords.length + expired.length + processed.expiredRecords.length, expired: expired.length + processed.expiredRecords.length, written },
     validRecords: validRecords.map((record) => record.normalizedCandidate), reviewRecords, destinationReviewRecords: processed.destinationReviewRecords,
-    discardedRecords: [...parsed.discardedRecords, ...expired],
+    discardedRecords: [...parsed.discardedRecords, ...expired, ...processed.expiredRecords],
   };
   const reports = await writeReports(report);
   console.log(JSON.stringify({ ...report.counts, reports, databaseTarget: report.databaseTarget, apply }, null, 2));

@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import mongoose from "mongoose";
 import { structuralId, structuralVenueId, insertOnly, assignMultiLocationIds } from "../../insert-only.mjs";
+import { localDateOnly } from "../../shoot-expiration.mjs";
 import { fileURLToPath } from "node:url";
 import ShootV2Schema from "../../models/ShootV2Schema.mjs";
 import { SCRAPER_DATABASE_NAME } from "../../database-config.mjs";
@@ -216,7 +217,7 @@ async function fetchEvents() {
     rows.push(...eventRows(String(response.data), stateUrl).map(row => ({ ...row, stateName })));
   }
   const uniqueRows = [...new Map(rows.map(row => [row.sourceUrl, row])).values()];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateOnly();
   const pages = uniqueRows.map(row => ({ ...row, html: null, detailStatus: "not_requested_expired_or_canceled" }));
   const toFetch = uniqueRows.map((row, index) => ({ row, index })).filter(({ row }) =>
     row.cells[0] >= today && !/\bCanceled\b/i.test(row.text));
@@ -292,7 +293,7 @@ export async function scrapeNaspEvents({
 } = {}) {
   if (apply && skipUncachedGeocoding) throw new Error("NASP cached-only geocoding is preview-only and cannot be used with --apply");
   console.log("NASP: collecting calendar rows and tournament detail pages");
-  const fetched = await fetchEvents(), parsed = normalizeNaspEvents(fetched.pages, { now }), today = now.toISOString().slice(0, 10);
+  const fetched = await fetchEvents(), parsed = normalizeNaspEvents(fetched.pages, { now }), today = localDateOnly(now);
   console.log(`NASP: parsed ${parsed.candidates.length} candidates; preparing geocoding`);
   const active = parsed.candidates.filter(({ normalizedCandidate }) => (normalizedCandidate.endDate || normalizedCandidate.date) >= today);
   const expired = parsed.candidates.filter(({ normalizedCandidate }) => (normalizedCandidate.endDate || normalizedCandidate.date) < today).map(record => ({ ...record, status: "discarded", reasons: ["Event has ended"] }));
@@ -333,8 +334,8 @@ export async function scrapeNaspEvents({
     reviewRecords.push(...rejected);
   }
   const report = { scraperName: "NASP-Events-V2", sourceUrl: SOURCE_URL, runTimestamp: now.toISOString(), databaseTarget: "ASFinder-Dev", apply, geocodingMode: skipUncachedGeocoding ? "cached_only_preview" : "normal",
-    counts: { calendarRows: fetched.calendarRows, scanned: parsed.candidates.length + parsed.reviewRecords.length + parsed.discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processed.destinationReviewRecords.length, discarded: parsed.discardedRecords.length + expired.length, written },
-    validRecords: validRecords.map(record => record.normalizedCandidate), reviewRecords, destinationReviewRecords: processed.destinationReviewRecords, discardedRecords: [...parsed.discardedRecords, ...expired] };
+    counts: { calendarRows: fetched.calendarRows, scanned: parsed.candidates.length + parsed.reviewRecords.length + parsed.discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processed.destinationReviewRecords.length, discarded: parsed.discardedRecords.length + expired.length + processed.expiredRecords.length, expired: expired.length + processed.expiredRecords.length, written },
+    validRecords: validRecords.map(record => record.normalizedCandidate), reviewRecords, destinationReviewRecords: processed.destinationReviewRecords, discardedRecords: [...parsed.discardedRecords, ...expired, ...processed.expiredRecords] };
   const reports = await writeReports(report);
   console.log(JSON.stringify({ ...report.counts, reports, databaseTarget: report.databaseTarget, apply }, null, 2));
   return report;
