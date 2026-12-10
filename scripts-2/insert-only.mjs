@@ -133,6 +133,7 @@ export async function insertOnly(Model, filter, candidate, label) {
   // if it conflicts with stored data, send the candidate for review instead.
   let existing = label === "Shoot" ? null : await Model.findOne(filter).lean()
   if (existing) {
+    if (label === "Venue") return updateUnclaimedVenue(Model.collection, filter, existing, candidate);
     const differences = Object.keys(candidate).filter(key =>
       JSON.stringify(existing[key] ?? null) !== JSON.stringify(candidate[key] ?? null)
     )
@@ -164,7 +165,9 @@ export async function insertOnly(Model, filter, candidate, label) {
     delete persistableCandidate.classificationEvidence;
     delete persistableCandidate.classificationReviewFlags;
     await Model.create(persistableCandidate)
-    return { inserted: true, differences: [] }
+    return label === "Venue"
+      ? { inserted: true, updated: false, skipped: false, failed: false, status: "inserted", differences: [] }
+      : { inserted: true, differences: [] }
   } catch (error) {
     if (error?.name === "ValidationError" || error?.name === "CastError") {
       await logCandidateFailure(label, filter, candidate, error)
@@ -173,12 +176,59 @@ export async function insertOnly(Model, filter, candidate, label) {
     if (error?.code !== 11000) throw error
     const racedRecord = await Model.findOne(filter).lean()
     if (!racedRecord) throw error
+    if (label === "Venue") return updateUnclaimedVenue(Model.collection, filter, racedRecord, candidate);
     const differences = Object.keys(candidate).filter(key =>
       JSON.stringify(racedRecord[key] ?? null) !== JSON.stringify(candidate[key] ?? null)
     )
     console.info(JSON.stringify({ status: "existing", label, key: filter, differingFields: differences }))
     return { inserted: false, differences }
   }
+}
+
+const VENUE_OWNERSHIP_FIELDS = new Set(["_id", "venueId", "isClaimed", "accOwner", "createdAt"]);
+
+/** Build a sparse update from valid source values, retaining absent values. */
+export function venueUpdateFields(existing, candidate) {
+  const set = {};
+  const add = (value, prefix = "") => {
+    for (const [key, next] of Object.entries(value || {})) {
+      const path = prefix ? `${prefix}.${key}` : key;
+      if (!prefix && VENUE_OWNERSHIP_FIELDS.has(key)) continue;
+      if (next === null || next === undefined || next === "") continue;
+      if (Array.isArray(next)) {
+        if (next.length) {
+          const [root, ...parts] = path.split(".");
+          let before = existing?.[root];
+          for (const part of parts) before = before?.[part];
+          const combined = [...(Array.isArray(before) ? before : []), ...next];
+          set[path] = [...new Map(combined.map(value => [JSON.stringify(value), value])).values()];
+        }
+      } else if (typeof next === "object" && !(next instanceof Date)) {
+        add(next, path);
+      } else {
+        set[path] = next;
+      }
+    }
+  };
+  add(candidate);
+  for (const key of Object.keys(set)) {
+    const [root, ...parts] = key.split(".");
+    let before = existing?.[root];
+    for (const part of parts) before = before?.[part];
+    if (JSON.stringify(before ?? null) === JSON.stringify(set[key] ?? null)) delete set[key];
+  }
+  return set;
+}
+
+async function updateUnclaimedVenue(collection, filter, existing, candidate) {
+  if (existing.isClaimed !== false) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: [] };
+  const $set = venueUpdateFields(existing, candidate);
+  if (!Object.keys($set).length) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: [] };
+  const result = await collection.updateOne({ ...filter, isClaimed: false }, { $set });
+  if (result.matchedCount === 1) return { inserted: false, updated: result.modifiedCount === 1, skipped: result.modifiedCount !== 1, failed: false, status: result.modifiedCount === 1 ? "updated" : "skipped", differences: [] };
+  const current = await collection.findOne(filter);
+  if (current?.isClaimed === true) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: [] };
+  return { inserted: false, updated: false, skipped: true, failed: true, status: "failed", differences: [] };
 }
 
 export const sourceShootId = (eventName, date, venueId) => shootIdBase({ sname: eventName, date, venueId });
@@ -192,7 +242,8 @@ export function destinationFromDates(start, end = start) {
   return Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`) >= 3 * 86400000
 }
 
-export async function insertOnlyCollection(collection, filter, candidate, label) {
+export async function insertOnlyCollection(collection, filter, candidate, label, { apply = true } = {}) {
+  if (label === "Venue" && !apply) return { inserted: false, updated: false, skipped: true, failed: false, status: "preview", differences: [] };
   if (label === "ShootGroup") {
     const issues = [];
     if (!candidate?.groupId?.trim() || !candidate?.groupName?.trim()) issues.push("ShootGroup requires groupId and groupName");
@@ -240,6 +291,7 @@ export async function insertOnlyCollection(collection, filter, candidate, label)
   }
   const existing = await collection.findOne(filter)
   if (existing) {
+    if (label === "Venue") return updateUnclaimedVenue(collection, filter, existing, candidate);
     const differences = Object.keys(candidate).filter(key =>
       JSON.stringify(existing[key] ?? null) !== JSON.stringify(candidate[key] ?? null)
     )
@@ -249,7 +301,9 @@ export async function insertOnlyCollection(collection, filter, candidate, label)
 
   try {
     await collection.insertOne(candidate)
-    return { inserted: true, differences: [] }
+    return label === "Venue"
+      ? { inserted: true, updated: false, skipped: false, failed: false, status: "inserted", differences: [] }
+      : { inserted: true, differences: [] }
   } catch (error) {
     if (error?.name === "ValidationError" || error?.name === "CastError") {
       await logCandidateFailure(label, filter, candidate, error)
@@ -258,6 +312,7 @@ export async function insertOnlyCollection(collection, filter, candidate, label)
     if (error?.code !== 11000) throw error
     const racedRecord = await collection.findOne(filter)
     if (!racedRecord) throw error
+    if (label === "Venue") return updateUnclaimedVenue(collection, filter, racedRecord, candidate);
     const differences = Object.keys(candidate).filter(key =>
       JSON.stringify(racedRecord[key] ?? null) !== JSON.stringify(candidate[key] ?? null)
     )

@@ -59,7 +59,7 @@ for (const record of records) {
 const eligible = records.filter(record => !rejected.includes(record));
 const validStandaloneVenues = records.filter(record => record.normalizedCandidate.venue && !rejected.some(item => item === record && item.reasons?.some(reason => reason.startsWith("Invalid Venue:") || reason.includes("Venue objects") || reason.startsWith("Venue requires") || reason.startsWith("Known Venue"))));
 let inserted = 0, existing = 0;
-let venuesInserted = 0, venuesExisting = 0;
+let venuesInserted = 0, venuesUpdated = 0, venuesSkipped = 0, venuesFailed = 0;
 if (apply && (eligible.length || validStandaloneVenues.length)) {
   if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required with --apply");
   await mongoose.connect(process.env.MONGODB_URI, { dbName: DATABASE_TARGETS.development });
@@ -74,7 +74,10 @@ if (apply && (eligible.length || validStandaloneVenues.length)) {
       if (writtenVenues.has(embedded.venueId)) continue;
       const result = await insertOnly(Venue, { venueId: embedded.venueId }, embedded, "Venue");
       writtenVenues.add(embedded.venueId);
-      if (result.inserted) venuesInserted++; else venuesExisting++;
+      if (result.inserted) venuesInserted++;
+      else if (result.updated) venuesUpdated++;
+      else if (result.needsReview || result.failed) venuesFailed++;
+      else venuesSkipped++;
     }
     for (const { normalizedCandidate: candidate } of eligible) {
       if (candidate.venueId) {
@@ -102,7 +105,7 @@ if (apply && (eligible.length || validStandaloneVenues.length)) {
     }
   } finally { await mongoose.disconnect(); }
 }
-const output = { runTimestamp: new Date().toISOString(), databaseTarget: DATABASE_TARGETS.development, apply, counts: { approved: records.length, eligible: eligible.length, inserted, existing, venuesInserted, venuesExisting, needsReview: rejected.length }, reviewRecords: rejected };
+const output = { runTimestamp: new Date().toISOString(), databaseTarget: DATABASE_TARGETS.development, apply, counts: { approved: records.length, eligible: eligible.length, inserted, existing, venuesInserted, venuesUpdated, venuesSkipped, venuesFailed, needsReview: rejected.length }, reviewRecords: rejected };
 const outJson = path.resolve("scripts-2", "review_log", `reviewed-import-${Date.now()}.json`);
 const outCsv = outJson.replace(/\.json$/, ".csv");
 await fs.mkdir(path.dirname(outJson), { recursive: true });
