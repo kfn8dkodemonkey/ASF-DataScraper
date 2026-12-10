@@ -203,8 +203,12 @@ async function applyRecords(records, venues = []) {
   const Shoot = mongoose.models.USAAEventV2 || mongoose.model("USAAEventV2", ShootV2Schema);
   const Venue = mongoose.models.USAAEventVenueV2 || mongoose.model("USAAEventVenueV2", VenueV2Schema);
   let written = 0;
+  const venueWrites = { inserted: 0, updated: 0, skipped: 0, failed: 0 };
   try {
-    for (const candidate of venues) await insertOnly(Venue, { venueId: candidate.venueId }, candidate, "Venue");
+    for (const candidate of venues) {
+      const result = await insertOnly(Venue, { venueId: candidate.venueId }, candidate, "Venue");
+      venueWrites[result.status || (result.inserted ? "inserted" : result.needsReview ? "failed" : "skipped")]++;
+    }
     for (const record of records) {
       const candidate = record.normalizedCandidate;
       const venue = await Venue.findOne({ venueId: candidate.venueId }).lean();
@@ -270,7 +274,7 @@ export async function scrapeUsaa({
   const report = {
     scraperName: "USAA-Events-V2", sourceUrl: SOURCE_URL, runTimestamp: now.toISOString(), databaseTarget: "ASFinder-Dev", apply,
     geocodingMode: skipUncachedGeocoding ? "cached_only_preview" : "normal",
-    counts: { calendarRows: fetched.calendarRows, scanned: parsed.candidates.length + parsed.reviewRecords.length + parsed.discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processed.destinationReviewRecords.length, discarded: parsed.discardedRecords.length + expired.length, written },
+    counts: { calendarRows: fetched.calendarRows, scanned: parsed.candidates.length + parsed.reviewRecords.length + parsed.discardedRecords.length, valid: validRecords.length, needsReview: reviewRecords.length, destinationReview: processed.destinationReviewRecords.length, discarded: parsed.discardedRecords.length + expired.length, written, venuesWritten: venueWrites.inserted + venueWrites.updated, venueWrites },
     validRecords: validRecords.map((record) => record.normalizedCandidate), venueRecords, reviewRecords, destinationReviewRecords: processed.destinationReviewRecords,
     discardedRecords: [...parsed.discardedRecords, ...expired],
   };

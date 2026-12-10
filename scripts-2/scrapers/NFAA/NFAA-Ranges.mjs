@@ -77,8 +77,8 @@ export async function scrapeNfaaRanges({ apply = applyFlag() } = {}) {
   const located = await prepareVenues(candidates, reviewRecords);
   const venues = located.ready;
   reviewRecords.splice(0, reviewRecords.length, ...located.review);
-  const written = await writeVenues(venues, apply);
-  const report = { scraperName: "NFAA-Ranges-V2", sourceUrl: SOURCE_URL, runTimestamp: new Date().toISOString(), databaseTarget: "ASFinder-Dev", apply, counts: { scanned: venues.length + reviewRecords.length + discardedRecords.length, valid: venues.length, needsReview: reviewRecords.length, discarded: discardedRecords.length, written }, validRecords: venues, reviewRecords, discardedRecords };
+  const writes = await writeVenues(venues, apply);
+  const report = { scraperName: "NFAA-Ranges-V2", sourceUrl: SOURCE_URL, runTimestamp: new Date().toISOString(), databaseTarget: "ASFinder-Dev", apply, counts: { scanned: venues.length + reviewRecords.length + discardedRecords.length, valid: venues.length, needsReview: reviewRecords.length, discarded: discardedRecords.length, written: writes.inserted + writes.updated, ...writes }, validRecords: venues, reviewRecords, discardedRecords };
   const reports = await writeReviewReport(report, "nfaa-ranges-review");
   console.log(JSON.stringify({ ...report.counts, reports, databaseTarget: report.databaseTarget, apply }, null, 2));
   return report;

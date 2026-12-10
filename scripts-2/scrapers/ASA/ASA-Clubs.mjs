@@ -218,7 +218,7 @@ export async function scrapeAsaClubs({ apply = process.argv.includes("--apply") 
   accepted = processed.validRecords;
   reviewRecords.splice(0, reviewRecords.length, ...processed.reviewRecords);
   let associationExists = null;
-  let written = 0;
+  const venueWrites = { inserted: 0, updated: 0, skipped: 0, failed: 0 };
   if (apply) {
     if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required for --apply");
     await mongoose.connect(process.env.MONGODB_URI, { dbName: DATABASE_TARGETS.development });
@@ -227,8 +227,7 @@ export async function scrapeAsaClubs({ apply = process.argv.includes("--apply") 
       associationExists = Boolean(associationResult.association);
       for (const venue of accepted) {
         const result = await insertVenue(venue);
-        if (result.inserted) written++;
-        else if (result.existing) reviewRecords.push({ status: "already_existing", sourceUrl: CLUBS_URL, sourceId: venue.source?.externalId, reasons: ["Existing Venue left unchanged", ...(result.differences || [])], normalizedCandidate: venue });
+        venueWrites[result.status || (result.inserted ? "inserted" : result.needsReview ? "failed" : "skipped")]++;
       }
     } finally {
       await mongoose.disconnect();
@@ -247,7 +246,8 @@ export async function scrapeAsaClubs({ apply = process.argv.includes("--apply") 
       discarded: discardedRecords.length,
       needsReview: reviewRecords.length,
       expiredShootsDeleted: 0,
-      written,
+      written: venueWrites.inserted + venueWrites.updated,
+      ...venueWrites,
     },
     validRecords: accepted,
     discardedRecords,

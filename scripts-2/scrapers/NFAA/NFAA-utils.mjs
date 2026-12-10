@@ -55,7 +55,8 @@ export async function writeReviewReport(report, baseName) {
 }
 
 export async function writeVenues(venues, apply) {
-  if (!apply || !venues.length) return 0;
+  const counts = { inserted: 0, updated: 0, skipped: 0, failed: 0 };
+  if (!apply || !venues.length) return counts;
   const located = { ready: venues, review: [] };
   if (SCRAPER_DATABASE_NAME !== DATABASE_TARGETS.development) throw new Error(`NFAA writes are restricted to ${DATABASE_TARGETS.development}; configured target is ${SCRAPER_DATABASE_NAME}`);
   if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required with --apply");
@@ -64,14 +65,13 @@ export async function writeVenues(venues, apply) {
   try {
     const association = await mongoose.connection.db.collection("associations").findOne({ AssocID: ASSOCIATION_ID });
     if (!association) throw new Error("Association NFAA must already exist by canonical AssocID before --apply");
-    let inserted = 0;
     for (const candidate of located.ready) {
       const { isClaimed, ...fields } = candidate;
       const result = await insertOnly(Venue, { venueId: fields.venueId }, { ...fields, isClaimed: false }, "Venue");
-      if (result.inserted) inserted++;
+      counts[result.status || (result.inserted ? "inserted" : result.needsReview ? "failed" : "skipped")]++;
     }
     if (located.review.length) await writeReviewReport({ scraperName: "NFAA-Venues", sourceUrl: null, runTimestamp: new Date().toISOString(), databaseTarget: DATABASE_TARGETS.development, apply: true, counts: { valid: located.ready.length, needsReview: located.review.length }, validRecords: located.ready, reviewRecords: located.review, discardedRecords: [] }, "nfaa-venue-geocode-review");
-    return inserted;
+    return counts;
   } finally { await mongoose.disconnect(); }
 }
 
