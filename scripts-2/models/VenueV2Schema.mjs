@@ -69,7 +69,7 @@ const VenueV2Schema = new mongoose.Schema(
     // The organization's base address. This is not automatically a shoot site.
     location: { type: BaseLocationSchema, default: null },
     contact: { type: ContactSchema, default: () => ({}) },
-    // Canonical Association.AssocID values associated with this Venue.
+    // Canonical Association.orgId values associated with this Venue.
     sanctioningAssociationIds: { type: [String], default: [] },
     rangeType: { type: [{ type: String, enum: V2_RANGE_TYPES }], default: [] },
     amenities: { type: [{ type: String, trim: true }], default: [] },

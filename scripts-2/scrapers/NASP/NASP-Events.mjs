@@ -195,7 +195,7 @@ export function normalizeNaspEvents(records, { now = new Date() } = {}) {
       isLeague: false,
       eventLocation: eventLocation || null, group: null,
       // This source is NASP's official tournament explorer. Import still checks
-      // that the canonical Association.AssocID exists in the catalog.
+      // that the canonical Association.orgId exists in the catalog.
       sanctioningAssociationIds: [ASSOCIATION_ID],
       source: { name: SOURCE_NAME, url: record.sourceUrl, externalId: sourceId, relatedUrls: [ORGANIZATION_URL, SOURCE_URL], lastSeenAt: now },
     };
@@ -256,8 +256,8 @@ async function applyRecords(records) {
   const Shoot = mongoose.models.NaspShootV2 || mongoose.model("NaspShootV2", ShootV2Schema);
   let written = 0;
   try {
-    const association = await mongoose.connection.collection("associations").findOne({ AssocID: ASSOCIATION_ID });
-    if (!association) throw new Error("Association catalog is missing canonical AssocID NASP; no records were written");
+    const association = await mongoose.connection.collection("organizations").findOne({ orgId: ASSOCIATION_ID, organizationType: "Association" });
+    if (!association) throw new Error("Association catalog is missing canonical orgId NASP; no records were written");
     for (const record of records) {
       const candidate = record.normalizedCandidate;
       const venue = await mongoose.connection.collection("venues").findOne({ venueId: candidate.venueId });
@@ -279,8 +279,8 @@ async function assertAssociationAvailable() {
   if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required with --apply");
   await mongoose.connect(process.env.MONGODB_URI, { dbName: "ASFinder-Dev" });
   try {
-    const association = await mongoose.connection.collection("associations").findOne({ AssocID: ASSOCIATION_ID }, { projection: { AssocID: 1 } });
-    if (!association) throw new Error("Association catalog is missing canonical AssocID NASP; no records were written");
+    const association = await mongoose.connection.collection("organizations").findOne({ orgId: ASSOCIATION_ID, organizationType: "Association" }, { projection: { orgId: 1, organizationType: 1 } });
+    if (!association) throw new Error("Association catalog is missing canonical orgId NASP; no records were written");
   } finally {
     await mongoose.disconnect();
   }

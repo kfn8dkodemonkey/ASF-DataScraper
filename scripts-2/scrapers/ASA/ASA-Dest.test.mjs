@@ -24,7 +24,7 @@ test("links a sponsor-branded calendar card to its official detail page by date 
   assert.equal(record.status, "needs_review");
   assert.equal(record.normalizedCandidate.sname, "TRU Ball Pro/Am");
   assert.equal(record.normalizedCandidate.venueId, null);
-  assert.equal(record.normalizedCandidate.associationId, null);
+  assert.equal(record.normalizedCandidate.orgId, null);
   assert.equal(record.normalizedCandidate.shootId, null);
   assert.ok(record.reasons.some(reason => reason.includes("do not explicitly identify an organizing Venue or Association")));
   assert.equal(record.normalizedCandidate.source.url, urls[0]);
@@ -34,7 +34,7 @@ test("links a sponsor-branded calendar card to its official detail page by date 
 test("confirmed ASA Pro/Am program relationship drives Destination classification", () => {
   const { records } = normalizeAsaDestinations(schedule(), { detailPages: [{ url: "https://asaarchery.com/events/tru-ball-pro-am/", html: detail() }] });
   const candidate = records[0].normalizedCandidate;
-  assert.deepEqual(candidate.group, { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerAssociationId: "ASA" });
+  assert.deepEqual(candidate.group, { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerID: "ASA" });
   assert.deepEqual(candidate.sanctioningAssociationIds, ["ASA"]);
   assert.equal(candidate.eventType, "destination");
   assert.equal(candidate.isDestination, true);
@@ -45,7 +45,7 @@ test("ASA physical event location remains independent while unsupported ASA head
   const { records } = normalizeAsaDestinations(schedule(), { detailPages: [{ url: "https://asaarchery.com/events/tru-ball-pro-am/", html: detail() }] });
   const candidate = records[0].normalizedCandidate;
   assert.equal(candidate.venueId, null);
-  assert.equal(candidate.associationId, null);
+  assert.equal(candidate.orgId, null);
   assert.equal(candidate.shootId, null);
   assert.equal(candidate.eventLocation.name, "Laurel County Fairgrounds");
   assert.equal(candidate.eventLocation.address, "2237 Barbourville Rd, London, KY, 40744");
@@ -101,8 +101,8 @@ test("candidates without a confirmed organizer stay in review and do not create 
   let inserted = 0;
   const calls = [];
   const collections = {
-    associations: { findOne: async query => { calls.push(["associations", query]); return { AssocID: "ASA" }; } },
-    shootGroups: { findOne: async query => { calls.push(["shootGroups", query]); return { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerAssociationId: "ASA" }; } },
+    organizations: { findOne: async query => { calls.push(["organizations", query]); return { orgId: "ASA", organizationType: "Association", isClaimed: false }; } },
+    shootGroups: { findOne: async query => { calls.push(["shootGroups", query]); return { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerID: "ASA" }; } },
     venues: { findOne: async query => { calls.push(["venues", query]); return null; } },
   };
   const database = { collection: name => collections[name] };
@@ -117,16 +117,16 @@ test("candidates without a confirmed organizer stay in review and do not create 
   assert.equal(calls.some(([collection]) => collection === "venues"), false);
 });
 
-test("association organizer lookup uses canonical ASA AssocID when the source supplies that relationship", async () => {
+test("association organizer lookup uses canonical ASA orgId when the source supplies that relationship", async () => {
   const url = "https://asaarchery.com/events/tru-ball-pro-am/";
   const candidate = normalizeAsaDestinations(schedule(), { detailPages: [{ url, html: detail() }] }).records[0].normalizedCandidate;
-  candidate.associationId = "ASA";
-  candidate.shootId = sourceAssociationShootId(candidate.sname, candidate.date, candidate.associationId);
+  candidate.orgId = "ASA";
+  candidate.shootId = sourceAssociationShootId(candidate.sname, candidate.date, candidate.orgId);
   let inserted = 0;
   const lookups = [];
   const collections = {
-    associations: { findOne: async query => { lookups.push(query); return { AssocID: "ASA" }; } },
-    shootGroups: { findOne: async () => ({ groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerAssociationId: "ASA" }) },
+    organizations: { findOne: async query => { lookups.push(query); return { orgId: "ASA", organizationType: "Association", isClaimed: false }; } },
+    shootGroups: { findOne: async () => ({ groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerID: "ASA" }) },
     venues: { findOne: async () => null },
   };
   const database = { collection: name => collections[name] };
@@ -134,7 +134,7 @@ test("association organizer lookup uses canonical ASA AssocID when the source su
   const written = await applyRecords([candidate], review, { database, Shoot: {}, insert: async () => { inserted++; return { inserted: true }; } });
   assert.equal(written, 1);
   assert.equal(inserted, 1);
-  assert.ok(lookups.some(query => query.AssocID === "ASA"));
+  assert.ok(lookups.some(query => query.orgId === "ASA"));
   assert.equal(review.length, 0);
 });
 
@@ -175,12 +175,12 @@ test("the six official ASA schedule records retain event sites and flag the Delt
     assert.equal(candidate.source.url, record.detailUrl);
     assert.equal(candidate.source.externalId, null);
     assert.equal(candidate.group.groupId, "asa-pro-am");
-    assert.equal(candidate.group.ownerAssociationId, "ASA");
+    assert.equal(candidate.group.ownerID, "ASA");
     assert.deepEqual(candidate.sanctioningAssociationIds, ["ASA"]);
     assert.equal(candidate.eventType, "destination");
     assert.equal(candidate.isDestination, true);
     assert.equal(candidate.venueId, null);
-    assert.equal(candidate.associationId, null);
+    assert.equal(candidate.orgId, null);
     assert.equal(candidate.shootId, null);
     assert.equal(candidate.eventLocation.name, event.site);
     assert.ok(candidate.eventLocation.address);

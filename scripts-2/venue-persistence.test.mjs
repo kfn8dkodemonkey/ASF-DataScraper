@@ -21,7 +21,7 @@ function mockCollection(initial = null, { beforeUpdate } = {}) {
   let stored = initial ? structuredClone(initial) : null;
   const calls = { findOne: [], insertOne: [], updateOne: [] };
   const collection = {
-    s: { db: { collection: () => ({ find: () => ({ toArray: async () => [{ AssocID: "NFAA" }] }) }) } },
+    s: { db: { collection: () => ({ find: () => ({ toArray: async () => [{ orgId: "NFAA", organizationType: "Association" }] }) }) } },
     async findOne(filter) { calls.findOne.push(structuredClone(filter)); return stored ? structuredClone(stored) : null; },
     async insertOne(record) {
       calls.insertOne.push(structuredClone(record));

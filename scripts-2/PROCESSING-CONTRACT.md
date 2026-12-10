@@ -36,14 +36,22 @@ const venueResult = processVenueCandidate(sourceConfirmedVenueCandidate);
 
 ## Data relationships
 
-- A Shoot has exactly one organizer: `venueId` XOR `associationId`.
-- `venueId` references the organizing Venue. `associationId` references the
-  organizing Association by its canonical `AssocID`.
-- `sanctioningAssociationIds` records confirmed sanctioning relationships. It
-  does not identify the organizer.
-- Optional `group` metadata links a Shoot to a canonical ShootGroup. The group
-  owner does not identify the Shoot organizer or prove that the owner
-  Association sanctioned the Shoot.
+- Organizations are stored in `organizations` and use canonical `orgId` plus
+  required `organizationType` (`Association` or `Event Organization`). Existing
+  Association identifier values remain unchanged. Only Association-type
+  Organizations may be used for sanctioning and Association affiliations.
+- Organization records expose `orgName` (the former Association display-name
+  value), `acronym`, membership and website URLs, `rulesUrl`, `contact`, scope,
+  affiliation fields, `isClaimed`, `accOwner`, and source provenance when
+  present. Event Organizations do not inherit Association affiliation or rules.
+- A Shoot has exactly one organizer: `venueId` XOR `orgId`. `venueId` references
+  the organizing Venue; `orgId` references the organizing Organization.
+- `sanctioningAssociationIds` records confirmed sanctioning relationships and
+  must resolve exclusively to Association-type Organizations. It does not
+  identify the organizer.
+- Optional `group` metadata links a Shoot to a canonical ShootGroup. Its
+  `ownerID` is independent of organizer and sanctioning relationships. Each
+  ShootGroup owner resolves to exactly one Venue or Organization.
 - Flat `eventLocation` describes the physical event site and is independent of
   the organizer. Never derive an organizer from the event location, a
   sanctioning relationship, or ShootGroup ownership.
@@ -51,13 +59,27 @@ const venueResult = processVenueCandidate(sourceConfirmedVenueCandidate);
   Separate branches or facilities at distinct physical locations remain
   separate Venue records. Venue `location` describes that Venue's location;
   it is not a Shoot's `eventLocation`.
-- Associations store at most one `rulesUrl`: an official HTTPS webpage that
+- Association Organizations store at most one `rulesUrl`: an official HTTPS webpage that
   lists or links to the Association's rules. It points to the landing page, not
   a PDF/document, rule title, version, or list of individual rulebooks. Use
   `null` when no official page has been verified. Unverified URLs are routed to
-  Association review. `ruleBooks` is not part of the V2 Association contract;
-  existing records require a separately approved, guarded migration before
-  that field is removed.
+  Association review. `ruleBooks` is not part of the Organization contract.
+
+## Organization ownership and persistence
+
+- New Organizations are imported with `isClaimed: false` and an `accOwner`
+  string. Existing unclaimed Organizations may receive validated sparse source
+  updates; absent or empty source values retain existing data. Existing
+  claimed Organizations are protected by an `isClaimed: false` database write
+  predicate. Identifiers, type, claim state, account owner, and relationships
+  are not source-overwritten.
+- Venue persistence follows the same unclaimed-update / claimed-protection
+  policy. Shoot persistence remains insert-only; new Shoots have
+  `isVerified: false` regardless of organizer claim status.
+- ShootGroup maintenance is allowed only while its single referenced owner is
+  unclaimed. Owner resolution rejects missing IDs and IDs found in both
+  Venues and Organizations. ShootGroups remain in the catalog without
+  upcoming Shoots.
 
 ## Deterministic IDs
 
@@ -71,9 +93,9 @@ outside `a-z` and `0-9` by the shared structural ID utility.
   collision; unresolved identities go to review.
 - A Venue-organized Shoot keeps the established formula: cleaned `sname` + ISO
   start date + `venueId`.
-- An Association-organized Shoot uses cleaned `sname` + ISO start date + the
-  reserved `::association::` namespace + cleaned canonical `associationId`.
-  The namespace keeps Venue and Association organizer IDs distinct.
+- An Organization-organized Shoot uses cleaned `sname` + ISO start date + the
+  reserved `::association::` namespace + cleaned canonical `orgId`. The
+  namespace remains unchanged to preserve existing deterministic Shoot IDs.
 - When the same event name, date, and organizer have distinct physical
   locations, the shared ID assignment may append a positive integer directly
   to each `shootId`. The suffix is part of the ID, not a separate field.
@@ -144,9 +166,9 @@ The schemas define the persisted field boundary:
   source-confirmed `rangeType` and `amenities`, and source metadata. Allowed
   `venueType` values are Club, Pro Shop, Range, and Sporting Goods Store;
   allowed `rangeType` values are Indoor, Outdoor Target, Outdoor Field, and 3D.
-- Associations are identified by canonical `AssocID`. ShootGroups are
-  identified by `groupId`; `ownerAssociationId` is optional and describes
-  program ownership, not Shoot organizer or sanctioning.
+- Organizations use canonical `orgId` and required `organizationType`.
+  ShootGroups use `groupId` and required `ownerID`, which resolves to exactly
+  one Venue or Organization. Ownership does not imply sanctioning.
 
 ## Description and structured-field processing
 
@@ -213,22 +235,23 @@ reasons. Do not invent information to make them valid. Venue and Shoot
 eligibility are independent: a valid Venue can proceed even when its related
 Shoot needs review.
 
-Normal scraper persistence is **insert-only**. Existing Shoots and Venues are
-not refreshed or overwritten; source differences are reported for review.
-Reviewed candidates pass through the same classifier, validation, catalog
-checks, duplicate checks, and insert-only writer before insertion. A separately
-approved correction may update only explicitly authorized fields using a
-scoped filter and expected-current-value checks; this exception does not make
-scraper runs an upsert workflow. Never delete historical records because an
-event has expired. Public listing expiry is determined by `endDate`, or `date`
-when `endDate` is absent.
+Normal Shoot persistence is **insert-only**. Existing Shoots are not refreshed
+or overwritten. Existing unclaimed Venues and Organizations may receive
+validated sparse source updates; claimed records are protected at the write
+boundary. Source omissions retain stored values. Reviewed Shoot candidates
+pass through the same classifier, validation, catalog checks, duplicate checks,
+and insert-only writer before insertion.
+A separately approved correction may update only explicitly authorized fields
+using a scoped filter and expected-current-value checks. Never delete
+historical records because an event has expired. Public listing expiry is
+determined by `endDate`, or `date` when `endDate` is absent.
 
 ### Venue ownership and Shoot imports
 
 - Continue maintaining Venue listings with `isClaimed: false` for newly
-  imported records. Automated scrapers never overwrite an existing Venue,
-  whether claimed or unclaimed. Claimed Venue details are owner-controlled;
-  source differences remain review information.
+  imported records. Existing unclaimed Venues may be updated from valid source
+  fields; missing source fields retain stored values. Claimed Venue details
+  are owner-controlled and never changed by automated scraping.
 - Continue discovering and importing new source-supported Shoots organized
   by either claimed or unclaimed Venues. A Venue's claim status does not
   suppress new Shoot discovery or import.
@@ -237,8 +260,8 @@ when `endDate` is absent.
 - Every newly imported Shoot has `isVerified: false`. This verification state
   is not a public-listing filter: unverified Shoots remain publicly visible
   under the approved product policy.
-- Association-organized Shoots are independent of any physical Venue's claim
-  status. Their Association organizer, event location, and any Venue at that
+- Organization-organized Shoots are independent of any physical Venue's claim
+  status. Their Organization organizer, event location, and any Venue at that
   site remain distinct.
 
 ### Future Venue Admin requirements — not implemented
@@ -257,10 +280,38 @@ schema additions:
 The current V2 scraper pipeline does not implement these Venue Admin workflows,
 notifications, rejection history, or organizer-based authorization.
 
-Association and ShootGroup catalogs are canonical inputs. Association records
-use `AssocID`; ShootGroup and Venue references must resolve to existing
-catalog records before insertion. Seed tools are separate operations and do
-not run as a side effect of normal event persistence.
+Organization and ShootGroup catalogs are canonical inputs. Association-type
+Organization records are required for sanctioning and Association affiliation
+references. Shoot organizer and group owner IDs must resolve to exactly one
+Venue or Organization. Seed tools are separate operations and do not run as a
+side effect of normal event persistence.
+
+## Organization migration and FE handoff
+
+`npm run migrate:organization-contract` is the preview-first development
+migration command. It targets only `ASFinder-Dev`; no migration is run by
+normal previews. The default command reads and validates the proposed changes.
+The separately gated `--apply` mode creates a recoverable backup in the ignored
+`scripts-2/migrations/backups/` directory, then inserts the five legacy
+Association Organizations plus approved TAC/R100 Event Organizations and
+renames only the approved Shoot and ShootGroup relationship fields in one
+MongoDB transaction. It retains the legacy `associations` collection. Conflicts
+block all writes. Rollback is also preview-first:
+`npm run migrate:organization-contract -- --rollback <backup.json>` previews it;
+adding `--apply` executes it. It restores only changed Shoot/ShootGroup fields
+and removes only Organizations inserted by that migration after verifying
+their contents and references. Coordinate FE rollback with that operation.
+
+FE must switch collection reads from `associations` to `organizations`, use
+`orgId` instead of `AssocID`, and filter the directory by `organizationType`
+(`Association` / `Event Organization`, plus All Organizations). Shoot organizer
+reads use `orgId`; canonical and embedded ShootGroup ownership use `ownerID`.
+`sanctioningAssociationIds` stays Association-only. Venue, ShootGroup owner,
+Shoot organizer, and Shoot eventLocation must remain distinct in FE queries and
+presentation. Update the FE Organization model, GraphQL type/resolvers, source
+queries, filters, and detail links to use `orgName`, `organizationType`,
+`isClaimed`, and `rulesUrl` where consumed. Events and Destinations retain their
+existing purpose.
 
 ## Shared implementation map
 
@@ -270,6 +321,6 @@ not run as a side effect of normal event persistence.
 | Event classification and Destination identities | `event-classifier.mjs`, `destination-allowlist.mjs` |
 | Deterministic Shoot IDs and insert-only safeguards | `shoot-id.mjs`, `insert-only.mjs` |
 | Coordinates | `location-utils.mjs` |
-| Strict V2 data contracts | `models/ShootV2Schema.mjs`, `models/VenueV2Schema.mjs`, `models/AssociationV2Schema.mjs`, `models/ShootGroupV2Schema.mjs` |
+| Strict V2 data contracts | `models/ShootV2Schema.mjs`, `models/VenueV2Schema.mjs`, `models/OrganizationV2Schema.mjs`, `models/ShootGroupV2Schema.mjs` |
 | Reviewed candidate insertion | `apply-reviewed.mjs` |
-| Association rules-page policy | `scrapers/associations/association-rules-policy.mjs`, `models/AssociationV2Schema.mjs` |
+| Association rules-page policy | `scrapers/associations/association-rules-policy.mjs`, `models/OrganizationV2Schema.mjs` |

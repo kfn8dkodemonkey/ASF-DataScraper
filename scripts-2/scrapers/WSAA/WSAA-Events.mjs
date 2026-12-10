@@ -9,7 +9,7 @@ import { localDateOnly } from "../../shoot-expiration.mjs";
 import { fileURLToPath } from "node:url";
 import ShootV2Schema from "../../models/ShootV2Schema.mjs";
 import VenueV2Schema from "../../models/VenueV2Schema.mjs";
-import AssociationV2Schema from "../../models/AssociationV2Schema.mjs";
+import OrganizationV2Schema from "../../models/OrganizationV2Schema.mjs";
 import { SCRAPER_DATABASE_NAME } from "../../database-config.mjs";
 import { geocodeShootLocations } from "../../location-utils.mjs";
 import { moveInvalidCandidatesToReview } from "../../candidate-validator.mjs";
@@ -130,7 +130,7 @@ function candidateFromDetail(detail, url, now) {
     // A named WSAA championship is association-organized based on its event
     // detail and WSAA's official championship program. The catalog lookup is
     // performed separately; no non-catalog Association ID is invented here.
-    associationId: undefined,
+    orgId: undefined,
     date: detail.date,
     endDate: detail.endDate,
     isDestination: false,
@@ -242,7 +242,7 @@ async function connectForApply() {
   return {
     Shoot: mongoose.models.WSAAShootV2 || mongoose.model("WSAAShootV2", ShootV2Schema),
     Venue: mongoose.models.WSAAVenueV2 || mongoose.model("WSAAVenueV2", VenueV2Schema),
-    Association: mongoose.models.WSAAAssociationV2 || mongoose.model("WSAAAssociationV2", AssociationV2Schema),
+    Organization: mongoose.models.WSAAOrganizationV2 || mongoose.model("WSAAOrganizationV2", OrganizationV2Schema),
   };
 }
 
@@ -260,12 +260,12 @@ export async function scrapeWsaaEvents({ applyRequested = process.argv.includes(
   reviewRecords.splice(0, reviewRecords.length, ...processed.reviewRecords);
   let written = 0;
   if (applyRequested && validRecords.length) {
-    const { Shoot, Venue, Association } = await connectForApply();
+    const { Shoot, Venue, Organization } = await connectForApply();
     try {
       for (const { normalizedCandidate } of validRecords) {
         const venue = normalizedCandidate.venueId ? await Venue.findOne({ venueId: normalizedCandidate.venueId }).lean() : null;
-        const association = normalizedCandidate.associationId ? await Association.findOne({ AssocID: normalizedCandidate.associationId }).lean() : null;
-        if ((normalizedCandidate.venueId && !venue) || (normalizedCandidate.associationId && !association)) continue;
+        const organization = normalizedCandidate.orgId ? await Organization.findOne({ orgId: normalizedCandidate.orgId }).lean() : null;
+        if ((normalizedCandidate.venueId && !venue) || (normalizedCandidate.orgId && !organization)) continue;
         const result = await insertOnly(Shoot, { shootId: normalizedCandidate.shootId }, normalizedCandidate, "Shoot");
         if (result.inserted) written++;
       }

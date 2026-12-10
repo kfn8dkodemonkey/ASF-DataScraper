@@ -58,7 +58,7 @@ test("expired official championships retain source evidence and state classifica
   assert.deepEqual(result.discardedRecords[0].reasons, ["Event has ended"]);
   assert.equal(result.discardedRecords[0].normalizedCandidate.eventType, "state");
   assert.equal(result.discardedRecords[0].normalizedCandidate.isDestination, false);
-  assert.equal(result.discardedRecords[0].normalizedCandidate.associationId, undefined);
+  assert.equal(result.discardedRecords[0].normalizedCandidate.orgId, undefined);
   assert.equal(result.discardedRecords[0].organizerEvidence, "Washington State Archery Association");
 });
 
@@ -69,7 +69,7 @@ test("active WSAA events stay in review when the confirmed organizer lacks a cat
   const record = result.reviewRecords[0];
   assert.match(record.reasons.join(" "), /no matching canonical Association record/);
   assert.equal(record.normalizedCandidate.venueId, null);
-  assert.equal(record.normalizedCandidate.associationId, undefined);
+  assert.equal(record.normalizedCandidate.orgId, undefined);
   assert.equal(record.normalizedCandidate.shootId, null);
   assert.equal(record.normalizedCandidate.eventLocation.name, "WCW Shooting Sports");
   assert.equal(record.normalizedCandidate.eventType, "state");

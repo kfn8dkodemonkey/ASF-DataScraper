@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveLocationCoordinates } from "./location-utils.mjs";
-import { applyEventClassification, validateV2Candidate } from "./candidate-validator.mjs";
+import { applyEventClassification, validateV2Candidate, validateV2Group } from "./candidate-validator.mjs";
 import { isValidShootId, shootIdBase } from "./shoot-id.mjs";
 import { shootExpiration } from "./shoot-expiration.mjs";
 async function geocodeLocation(location, label) {
@@ -51,10 +51,11 @@ export async function insertOnly(Model, filter, candidate, label) {
   if (label === "Shoot") applyEventClassification(candidate);
   const required = label === "Venue"
     ? [candidate?.vname]
-    : label === "Shoot" ? [candidate?.sname, candidate?.date] : [];
+    : label === "Shoot" ? [candidate?.sname, candidate?.date]
+      : label === "Organization" ? [candidate?.orgId, candidate?.orgName] : [];
   const hasVenueOrganizer = typeof candidate?.venueId === "string" && Boolean(candidate.venueId.trim());
-  const hasAssociationOrganizer = typeof candidate?.associationId === "string" && Boolean(candidate.associationId.trim());
-  const hasOneShootOrganizer = hasVenueOrganizer !== hasAssociationOrganizer;
+  const hasOrgOrganizer = typeof candidate?.orgId === "string" && Boolean(candidate.orgId.trim());
+  const hasOneShootOrganizer = hasVenueOrganizer !== hasOrgOrganizer;
   if (required.some(value => typeof value !== "string" || !value.trim())) {
     const error = new Error(label === "Venue"
       ? "Venue ID requires Venue name, city, and state; candidate sent to review"
@@ -62,8 +63,13 @@ export async function insertOnly(Model, filter, candidate, label) {
     await logCandidateFailure(label, filter, candidate, error);
     return { inserted: false, differences: [], needsReview: true, error: error.message };
   }
+  if (label === "Shoot" && Object.hasOwn(candidate || {}, "associationId")) {
+    const error = new Error("Shoot organizer associationId is no longer supported; use orgId");
+    await logCandidateFailure(label, filter, candidate, error);
+    return { inserted: false, differences: [], needsReview: true, error: error.message };
+  }
   if (label === "Shoot" && !hasOneShootOrganizer) {
-    const error = new Error("Shoot requires exactly one organizing Venue venueId or Association associationId");
+    const error = new Error("Shoot requires exactly one organizing Venue venueId or Organization orgId");
     await logCandidateFailure(label, filter, candidate, error);
     return { inserted: false, differences: [], needsReview: true, error: error.message };
   }
@@ -71,6 +77,22 @@ export async function insertOnly(Model, filter, candidate, label) {
     const error = new Error("Venue ID requires and must match cleaned Venue name + city + state");
     await logCandidateFailure(label, filter, candidate, error);
     return { inserted: false, differences: [], needsReview: true, error: error.message };
+  }
+  if (label === "Organization") {
+    const collision = await Model.db.collection("venues").findOne({ venueId: candidate.orgId });
+    if (collision) {
+      const error = new Error(`Organization orgId ${candidate.orgId} collides with an existing Venue venueId`);
+      await logCandidateFailure(label, filter, candidate, error);
+      return { inserted: false, differences: [], needsReview: true, error: error.message };
+    }
+    if (candidate.organizationType === "Association" && candidate.parentID) {
+      const parent = await Model.db.collection("organizations").findOne({ orgId: candidate.parentID, organizationType: "Association" });
+      if (!parent) {
+        const error = new Error(`Organization parentID ${candidate.parentID} must resolve to an Association Organization`);
+        await logCandidateFailure(label, filter, candidate, error);
+        return { inserted: false, differences: [], needsReview: true, error: error.message };
+      }
+    }
   }
   if (label === "Shoot") {
     if (hasVenueOrganizer) {
@@ -81,9 +103,9 @@ export async function insertOnly(Model, filter, candidate, label) {
         return { inserted: false, differences: [], needsReview: true, error: error.message };
       }
     } else {
-      const association = await Model.db.collection("associations").findOne({ AssocID: candidate.associationId });
-      if (!association) {
-        const error = new Error(`Shoot associationId ${candidate.associationId} must reference a canonical Association AssocID`);
+      const resolution = await resolveOrganizationOwner(Model.db, candidate.orgId);
+      if (resolution.status !== "resolved") {
+        const error = new Error(`Shoot orgId ${candidate.orgId} must resolve to exactly one Venue or Organization (${resolution.status})`);
         await logCandidateFailure(label, filter, candidate, error);
         return { inserted: false, differences: [], needsReview: true, error: error.message };
       }
@@ -94,16 +116,14 @@ export async function insertOnly(Model, filter, candidate, label) {
     await logCandidateFailure(label, filter, candidate, error);
     return { inserted: false, differences: [], needsReview: true, error: error.message };
   }
-  const associationIds = label === "Venue"
-    ? (candidate?.sanctioningAssociationIds || [])
-    : [...(candidate?.sanctioningAssociationIds || []), ...(candidate?.group?.ownerAssociationId ? [candidate.group.ownerAssociationId] : []), ...(label === "Shoot" && hasAssociationOrganizer ? [candidate.associationId] : [])];
-  if (associationIds.length) {
+  const orgIds = candidate?.sanctioningAssociationIds || [];
+  if (orgIds.length) {
     const db = Model.db;
-    const found = await db.collection("associations").find({ AssocID: { $in: associationIds } }, { projection: { AssocID: 1 } }).toArray();
-    const present = new Set(found.map(record => record.AssocID));
-    const missing = associationIds.filter(id => typeof id !== "string" || !present.has(id));
+    const found = await db.collection("organizations").find({ orgId: { $in: orgIds } }, { projection: { orgId: 1, organizationType: 1 } }).toArray();
+    const present = new Set(found.filter(record => record.organizationType === "Association").map(record => record.orgId));
+    const missing = orgIds.filter(id => typeof id !== "string" || !present.has(id));
     if (missing.length) {
-      const error = new Error(`Missing canonical Associations by AssocID: ${missing.join(", ")}`);
+      const error = new Error(`Sanctioning references must resolve to Organizations classified as Association: ${missing.join(", ")}`);
       await logCandidateFailure(label, filter, candidate, error);
       return { inserted: false, differences: [], needsReview: true, error: error.message };
     }
@@ -113,9 +133,15 @@ export async function insertOnly(Model, filter, candidate, label) {
     const metadataMatches = group
       && group.groupName === candidate.group.groupName
       && (group.groupType ?? null) === (candidate.group.groupType ?? null)
-      && (group.ownerAssociationId ?? null) === (candidate.group.ownerAssociationId ?? null);
+      && group.ownerID === candidate.group.ownerID;
     if (!metadataMatches) {
       const error = new Error(`Shoot group ${candidate.group.groupId} is missing or its metadata does not match the canonical catalog`);
+      await logCandidateFailure(label, filter, candidate, error);
+      return { inserted: false, differences: [], needsReview: true, error: error.message };
+    }
+    const groupOwner = await resolveOrganizationOwner(Model.db, candidate.group.ownerID);
+    if (groupOwner.status !== "resolved") {
+      const error = new Error(`ShootGroup ownerID ${candidate.group.ownerID} is ${groupOwner.status}`);
       await logCandidateFailure(label, filter, candidate, error);
       return { inserted: false, differences: [], needsReview: true, error: error.message };
     }
@@ -125,7 +151,7 @@ export async function insertOnly(Model, filter, candidate, label) {
     await logCandidateFailure(label, filter, candidate, error);
     return { inserted: false, differences: [], needsReview: true, error: error.message };
   }
-  if (label === "Venue" || label === "Shoot") {
+  if (["Venue", "Shoot", "Organization"].includes(label)) {
     const reasons = validateV2Candidate(candidate, label);
     if (reasons.length) {
       const error = new Error(reasons.join("; "));
@@ -138,6 +164,7 @@ export async function insertOnly(Model, filter, candidate, label) {
   let existing = label === "Shoot" ? null : await Model.findOne(filter).lean()
   if (existing) {
     if (label === "Venue") return updateUnclaimedVenue(Model.collection, filter, existing, candidate);
+    if (label === "Organization") return updateUnclaimedOrganization(Model.collection, filter, existing, candidate);
     const differences = Object.keys(candidate).filter(key =>
       JSON.stringify(existing[key] ?? null) !== JSON.stringify(candidate[key] ?? null)
     )
@@ -146,7 +173,7 @@ export async function insertOnly(Model, filter, candidate, label) {
   }
 
   if (label === "Shoot" && candidate?.sname && candidate?.date && hasOneShootOrganizer) {
-    const organizerFilter = hasVenueOrganizer ? { venueId: candidate.venueId } : { associationId: candidate.associationId };
+    const organizerFilter = hasVenueOrganizer ? { venueId: candidate.venueId } : { orgId: candidate.orgId };
     const matches = await Model.find({ sname: candidate.sname, date: candidate.date, ...organizerFilter, shootId: { $ne: candidate.shootId } }).lean()
     const candidateLocation = candidate.eventLocation
     const normalizeLocation = location => location ? [location.name, location.address, location.city, location.state, location.zip].map(value => String(value ?? "").trim().toLowerCase()).join("|") : ""
@@ -169,7 +196,7 @@ export async function insertOnly(Model, filter, candidate, label) {
     delete persistableCandidate.classificationEvidence;
     delete persistableCandidate.classificationReviewFlags;
     await Model.create(persistableCandidate)
-    return label === "Venue"
+    return ["Venue", "Organization"].includes(label)
       ? { inserted: true, updated: false, skipped: false, failed: false, status: "inserted", differences: [] }
       : { inserted: true, differences: [] }
   } catch (error) {
@@ -181,6 +208,7 @@ export async function insertOnly(Model, filter, candidate, label) {
     const racedRecord = await Model.findOne(filter).lean()
     if (!racedRecord) throw error
     if (label === "Venue") return updateUnclaimedVenue(Model.collection, filter, racedRecord, candidate);
+    if (label === "Organization") return updateUnclaimedOrganization(Model.collection, filter, racedRecord, candidate);
     const differences = Object.keys(candidate).filter(key =>
       JSON.stringify(racedRecord[key] ?? null) !== JSON.stringify(candidate[key] ?? null)
     )
@@ -224,6 +252,36 @@ export function venueUpdateFields(existing, candidate) {
   return set;
 }
 
+const ORGANIZATION_OWNERSHIP_FIELDS = new Set(["_id", "orgId", "organizationType", "isClaimed", "accOwner", "createdAt", "updatedAt"]);
+
+export function organizationUpdateFields(existing, candidate) {
+  const set = {};
+  const add = (value, prefix = "") => {
+    for (const [key, next] of Object.entries(value || {})) {
+      const field = prefix ? `${prefix}.${key}` : key;
+      if (!prefix && ORGANIZATION_OWNERSHIP_FIELDS.has(key)) continue;
+      if (next === null || next === undefined || next === "") continue;
+      if (Array.isArray(next)) {
+        if (next.length) {
+          const [root, ...parts] = field.split(".");
+          let before = existing?.[root];
+          for (const part of parts) before = before?.[part];
+          set[field] = [...new Map([...(Array.isArray(before) ? before : []), ...next].map(value => [JSON.stringify(value), value])).values()];
+        }
+      } else if (typeof next === "object" && !(next instanceof Date)) add(next, field);
+      else set[field] = next;
+    }
+  };
+  add(candidate);
+  for (const key of Object.keys(set)) {
+    const [root, ...parts] = key.split(".");
+    let before = existing?.[root];
+    for (const part of parts) before = before?.[part];
+    if (JSON.stringify(before ?? null) === JSON.stringify(set[key] ?? null)) delete set[key];
+  }
+  return set;
+}
+
 async function updateUnclaimedVenue(collection, filter, existing, candidate) {
   if (existing.isClaimed !== false) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: [] };
   const $set = venueUpdateFields(existing, candidate);
@@ -235,8 +293,77 @@ async function updateUnclaimedVenue(collection, filter, existing, candidate) {
   return { inserted: false, updated: false, skipped: true, failed: true, status: "failed", differences: [] };
 }
 
+async function updateUnclaimedOrganization(collection, filter, existing, candidate) {
+  if (existing.isClaimed !== false) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: [] };
+  const $set = organizationUpdateFields(existing, candidate);
+  if (!Object.keys($set).length) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: [] };
+  const result = await collection.updateOne({ ...filter, isClaimed: false }, { $set });
+  if (result.matchedCount === 1) return { inserted: false, updated: result.modifiedCount === 1, skipped: result.modifiedCount !== 1, failed: false, status: result.modifiedCount === 1 ? "updated" : "skipped", differences: [] };
+  const current = await collection.findOne(filter);
+  if (current?.isClaimed === true) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: [] };
+  return { inserted: false, updated: false, skipped: true, failed: true, status: "failed", differences: [] };
+}
+
+function shootGroupUpdateFields(existing, candidate) {
+  const set = {};
+  for (const [key, value] of Object.entries(candidate || {})) {
+    if (["_id", "groupId", "ownerID", "createdAt", "updatedAt"].includes(key) || value == null || value === "") continue;
+    if (JSON.stringify(existing?.[key] ?? null) !== JSON.stringify(value)) set[key] = value;
+  }
+  return set;
+}
+
+export async function resolveOrganizationOwner(db, ownerID, { session } = {}) {
+  if (typeof ownerID !== "string" || !ownerID.trim()) return { status: "unresolved", owner: null, ownerKind: null };
+  const options = session ? { session } : undefined;
+  const [venue, organization] = await Promise.all([
+    db.collection("venues").findOne({ venueId: ownerID }, options),
+    db.collection("organizations").findOne({ orgId: ownerID }, options),
+  ]);
+  if (venue && organization) return { status: "ambiguous", owner: null, ownerKind: null };
+  if (!venue && !organization) return { status: "unresolved", owner: null, ownerKind: null };
+  const owner = venue || organization;
+  if (typeof owner.isClaimed !== "boolean") return { status: "invalid_claim_state", owner, ownerKind: venue ? "Venue" : "Organization" };
+  return { status: "resolved", owner, ownerKind: venue ? "Venue" : "Organization" };
+}
+
+async function persistShootGroup(collection, filter, candidate) {
+  const db = collection.s?.db;
+  const client = db?.client;
+  const write = async session => {
+    const resolution = await resolveOrganizationOwner(db, candidate.ownerID, { session });
+    if (resolution.status !== "resolved") return { inserted: false, updated: false, skipped: false, failed: true, needsReview: true, status: "needs_review", error: `ShootGroup ownerID ${candidate.ownerID} is ${resolution.status}`, differences: [] };
+    if (resolution.owner.isClaimed) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: [] };
+    const options = session ? { session } : undefined;
+    const existing = await collection.findOne(filter, options);
+    if (existing) {
+      if (existing.ownerID !== candidate.ownerID) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: ["ownerID"] };
+      const $set = shootGroupUpdateFields(existing, candidate);
+      if (!Object.keys($set).length) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: [] };
+      const result = await collection.updateOne({ ...filter, ownerID: candidate.ownerID }, { $set }, options);
+      if (result.matchedCount !== 1) throw new Error(`ShootGroup ${candidate.groupId} changed during owner-protected update`);
+      return { inserted: false, updated: result.modifiedCount === 1, skipped: result.modifiedCount !== 1, failed: false, status: result.modifiedCount === 1 ? "updated" : "skipped", differences: [] };
+    }
+    try {
+      await collection.insertOne(candidate, options);
+      return { inserted: true, updated: false, skipped: false, failed: false, status: "inserted", differences: [] };
+    } catch (error) {
+      if (error?.code === 11000) return { inserted: false, updated: false, skipped: true, failed: false, status: "skipped", differences: [] };
+      throw error;
+    }
+  };
+  if (!client?.startSession) return write(undefined);
+  const session = client.startSession();
+  try {
+    let result;
+    await session.withTransaction(async () => { result = await write(session); });
+    return result;
+  } finally { await session.endSession(); }
+}
+
 export const sourceShootId = (eventName, date, venueId) => shootIdBase({ sname: eventName, date, venueId });
-export const sourceAssociationShootId = (eventName, date, associationId) => shootIdBase({ sname: eventName, date, associationId });
+export const sourceOrganizationShootId = (eventName, date, orgId) => shootIdBase({ sname: eventName, date, orgId });
+export const sourceAssociationShootId = sourceOrganizationShootId;
 
 export function destinationFromDates(start, end = start) {
   const valid = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -247,13 +374,11 @@ export function destinationFromDates(start, end = start) {
 }
 
 export async function insertOnlyCollection(collection, filter, candidate, label, { apply = true } = {}) {
-  if (label === "Venue" && !apply) return { inserted: false, updated: false, skipped: true, failed: false, status: "preview", differences: [] };
+  if (!apply) return { inserted: false, updated: false, skipped: true, failed: false, status: "preview", differences: [] };
   if (label === "ShootGroup") {
-    const issues = [];
-    if (!candidate?.groupId?.trim() || !candidate?.groupName?.trim()) issues.push("ShootGroup requires groupId and groupName");
-    if (candidate?.groupType != null && !["league", "series", "destination", "assocLeague", "assocSeries", "assocCircuit", "localLeague", "localSeries", "localCircuit", "TAC", "R100", "ASA Pro/Am", "IBO Triple Crown"].includes(candidate.groupType)) issues.push("ShootGroup groupType is not in the V2 catalog");
-    if (issues.length) {
-      const error = new Error(issues.join("; "));
+    const reasons = validateV2Group(candidate);
+    if (reasons.length) {
+      const error = new Error(reasons.join("; "));
       await logCandidateFailure(label, filter, candidate, error);
       return { inserted: false, differences: [], needsReview: true, error: error.message };
     }
@@ -263,19 +388,51 @@ export async function insertOnlyCollection(collection, filter, candidate, label,
     await logCandidateFailure(label, filter, candidate, error);
     return { inserted: false, differences: [], needsReview: true, error: error.message };
   }
-  const associationIds = [
-    ...(Array.isArray(candidate?.sanctioningAssociationIds) ? candidate.sanctioningAssociationIds : []),
-    ...(candidate?.group?.ownerAssociationId ? [candidate.group.ownerAssociationId] : []),
-    ...(label === "ShootGroup" && candidate?.ownerAssociationId ? [candidate.ownerAssociationId] : []),
-  ];
-  if (associationIds.length) {
+  if (label === "Organization") {
+    const reasons = validateV2Candidate(candidate, label);
+    if (reasons.length) {
+      const error = new Error(reasons.join("; "));
+      await logCandidateFailure(label, filter, candidate, error);
+      return { inserted: false, differences: [], needsReview: true, error: error.message };
+    }
+  }
+  const orgIds = Array.isArray(candidate?.sanctioningAssociationIds) ? candidate.sanctioningAssociationIds : [];
+  if (orgIds.length) {
     const db = collection.s?.db;
-    if (!db) throw new Error("Cannot validate canonical Association references: collection database is unavailable");
-    const found = await db.collection("associations").find({ AssocID: { $in: associationIds } }, { projection: { AssocID: 1 } }).toArray();
-    const present = new Set(found.map(record => record.AssocID));
-    const missing = associationIds.filter(id => typeof id !== "string" || !present.has(id));
+    if (!db) throw new Error("Cannot validate Organization references: collection database is unavailable");
+    const found = await db.collection("organizations").find({ orgId: { $in: orgIds } }, { projection: { orgId: 1, organizationType: 1 } }).toArray();
+    const present = new Set(found.filter(record => record.organizationType === "Association").map(record => record.orgId));
+    const missing = orgIds.filter(id => typeof id !== "string" || !present.has(id));
     if (missing.length) {
-      const error = new Error(`Missing canonical Associations by AssocID: ${missing.join(", ")}`);
+      const error = new Error(`Sanctioning references must resolve to Organizations classified as Association: ${missing.join(", ")}`);
+      await logCandidateFailure(label, filter, candidate, error);
+      return { inserted: false, differences: [], needsReview: true, error: error.message };
+    }
+  }
+  const db = collection.s?.db;
+  if (label === "Organization") {
+    if (!db) throw new Error("Cannot validate Organization identity: collection database is unavailable");
+    const venueCollision = await db.collection("venues").findOne({ venueId: candidate.orgId });
+    if (venueCollision) {
+      const error = new Error(`Organization orgId ${candidate.orgId} collides with a Venue venueId`);
+      await logCandidateFailure(label, filter, candidate, error);
+      return { inserted: false, differences: [], needsReview: true, error: error.message };
+    }
+  }
+  if (label === "Organization" && candidate.organizationType === "Association" && candidate.parentID) {
+    if (!db) throw new Error("Cannot validate Organization affiliation: collection database is unavailable");
+    const parent = await db.collection("organizations").findOne({ orgId: candidate.parentID });
+    if (!parent || parent.organizationType !== "Association") {
+      const error = new Error(`Organization parentID ${candidate.parentID} must resolve to an Association Organization`);
+      await logCandidateFailure(label, filter, candidate, error);
+      return { inserted: false, differences: [], needsReview: true, error: error.message };
+    }
+  }
+  if (label === "ShootGroup") {
+    if (!db) throw new Error("Cannot validate ShootGroup owner: collection database is unavailable");
+    const resolution = await resolveOrganizationOwner(db, candidate.ownerID);
+    if (resolution.status !== "resolved") {
+      const error = new Error(`ShootGroup ownerID ${candidate.ownerID} is ${resolution.status}`);
       await logCandidateFailure(label, filter, candidate, error);
       return { inserted: false, differences: [], needsReview: true, error: error.message };
     }
@@ -296,6 +453,10 @@ export async function insertOnlyCollection(collection, filter, candidate, label,
   const existing = await collection.findOne(filter)
   if (existing) {
     if (label === "Venue") return updateUnclaimedVenue(collection, filter, existing, candidate);
+    if (label === "Organization") return updateUnclaimedOrganization(collection, filter, existing, candidate);
+    if (label === "ShootGroup") {
+      return persistShootGroup(collection, filter, candidate);
+    }
     const differences = Object.keys(candidate).filter(key =>
       JSON.stringify(existing[key] ?? null) !== JSON.stringify(candidate[key] ?? null)
     )
@@ -304,8 +465,9 @@ export async function insertOnlyCollection(collection, filter, candidate, label,
   }
 
   try {
+    if (label === "ShootGroup") return persistShootGroup(collection, filter, candidate);
     await collection.insertOne(candidate)
-    return label === "Venue"
+    return ["Venue", "Organization", "ShootGroup"].includes(label)
       ? { inserted: true, updated: false, skipped: false, failed: false, status: "inserted", differences: [] }
       : { inserted: true, differences: [] }
   } catch (error) {
@@ -317,6 +479,10 @@ export async function insertOnlyCollection(collection, filter, candidate, label,
     const racedRecord = await collection.findOne(filter)
     if (!racedRecord) throw error
     if (label === "Venue") return updateUnclaimedVenue(collection, filter, racedRecord, candidate);
+    if (label === "Organization") return updateUnclaimedOrganization(collection, filter, racedRecord, candidate);
+    if (label === "ShootGroup") {
+      return persistShootGroup(collection, filter, candidate);
+    }
     const differences = Object.keys(candidate).filter(key =>
       JSON.stringify(racedRecord[key] ?? null) !== JSON.stringify(candidate[key] ?? null)
     )

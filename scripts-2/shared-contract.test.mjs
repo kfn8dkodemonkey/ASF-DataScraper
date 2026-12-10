@@ -14,7 +14,7 @@ const fixture = overrides => ({
   endDate: "2027-05-03",
   venueId: "clubdenverco",
   eventLocation: { name: "  North Range ", address: null, city: " Denver ", state: " CO ", zip: null, lat: 39.7392, lng: -104.9903 },
-  group: { groupId: "state-joad", groupName: "State JOAD", groupType: "series", ownerAssociationId: "USA_ARCHERY" },
+  group: { groupId: "state-joad", groupName: "State JOAD", groupType: "series", ownerID: "USA_ARCHERY" },
   sanctioningAssociationIds: ["USA_ARCHERY"],
   ...overrides,
 });
@@ -149,20 +149,20 @@ test("all V2 schemas bind to the intended collections and preserve canonical Ass
   assert.equal(ShootV2Schema.options.collection, "shoots");
   assert.equal(VenueV2Schema.options.collection, "venues");
   assert.equal(ShootGroupV2Schema.options.collection, "shootGroups");
-  assert.equal(AssociationV2Schema.options.collection, "associations");
+  assert.equal(AssociationV2Schema.options.collection, "organizations");
   const Association = mongoose.model("V2AssociationContractTest", AssociationV2Schema);
-  const association = new Association({ AssocID: "USA_ARCHERY", acronym: "USAA", assocName: "USA Archery" });
+  const association = new Association({ orgId: "USA_ARCHERY", acronym: "USAA", orgName: "USA Archery", organizationType: "Association", isClaimed: false, accOwner: "" });
   assert.equal(association.validateSync(), undefined);
-  assert.equal(association.AssocID, "USA_ARCHERY");
+  assert.equal(association.orgId, "USA_ARCHERY");
 });
 
 test("direct insert checks canonical group and Association relationships before create", async () => {
-  const group = { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerAssociationId: "ASA" };
+  const group = { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerID: "ASA" };
   const venue = { vname: "Organizer Club", venueId: structuralVenueId("Organizer Club", "Denver", "CO"), location: { city: "Denver", state: "CO" } };
   const db = {
     collection(name) {
-      if (name === "venues") return { findOne: async () => venue };
-      if (name === "associations") return { find: () => ({ toArray: async () => [{ AssocID: "ASA" }] }) };
+      if (name === "venues") return { findOne: async query => query.venueId === venue.venueId ? venue : null };
+      if (name === "organizations") return { findOne: async query => query.orgId === "ASA" ? { orgId: "ASA", organizationType: "Association", isClaimed: false } : null, find: () => ({ toArray: async () => [{ orgId: "ASA", organizationType: "Association" }] }) };
       if (name === "shootGroups") return { findOne: async () => group };
       throw new Error(`Unexpected collection ${name}`);
     },

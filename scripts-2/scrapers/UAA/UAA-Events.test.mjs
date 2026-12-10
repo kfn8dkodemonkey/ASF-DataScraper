@@ -39,7 +39,7 @@ test("keeps incomplete UAA candidates reviewable and never infers UAA as organiz
     assert.equal(record.status, "needs_review");
     assert.equal(record.hostName, null);
     assert.equal(record.normalizedCandidate.venueId, null);
-    assert.equal(record.normalizedCandidate.associationId, undefined);
+    assert.equal(record.normalizedCandidate.orgId, undefined);
     assert.equal(record.normalizedCandidate.shootId, null);
     assert.equal(record.physicalSiteName != null, true);
     assert.match(record.reasons.join(" "), /organizing Venue/);

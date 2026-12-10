@@ -2,8 +2,7 @@ import { spawnSync } from "node:child_process";
 
 // Catalogs first, then Venue sources, then event sources. No command receives --apply.
 const commands = [
-  ["seed national Associations", "./scripts-2/scrapers/associations/seedNationalAssociations.mjs"],
-  ["seed NASP Association", "./scripts-2/scrapers/associations/seedNaspAssociation.mjs"],
+  ["preview canonical Organizations", "./scripts-2/scrapers/associations/seedAssociations.mjs"],
   ["preview program groups", "./scripts-2/scrapers/associations/seedArcheryProgramGroups.mjs"],
   ["NFAA Clubs and Shops / Venues", "./scripts-2/scrapers/NFAA/NFAA-ClubsShops.mjs"],
   ["NFAA Ranges / Venues", "./scripts-2/scrapers/NFAA/NFAA-Ranges.mjs"],

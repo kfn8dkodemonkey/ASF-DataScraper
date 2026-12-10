@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { classifyEvent, DESTINATION_ALLOWLIST, inclusiveDurationDays } from "./event-classifier.mjs";
 
 const event = (overrides = {}) => ({ sname: "Ordinary Shoot", date: "2027-01-01", ...overrides });
-const asaGroup = { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerAssociationId: "ASA" };
+const asaGroup = { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerID: "ASA" };
 
 function allowlistedCandidate(identityId, { title, sourceId = "event-2027", url } = {}) {
   const entry = DESTINATION_ALLOWLIST.find(item => item.identityId === identityId);
@@ -46,10 +46,10 @@ test("duration is inclusive and informational only", () => {
 
 test("canonical Destination group relationships qualify only with recognized group identity", () => {
   for (const group of [
-    { groupId: "tac", groupName: "TAC", groupType: "TAC", ownerAssociationId: null },
+    { groupId: "tac", groupName: "TAC", groupType: "TAC", ownerID: "TAC" },
     asaGroup,
-    { groupId: "ibo-triple-crown", groupName: "IBO Triple Crown", groupType: "IBO Triple Crown", ownerAssociationId: "IBO" },
-    { groupId: "known-destination", groupName: "Major Destination", groupType: "destination", ownerAssociationId: null },
+    { groupId: "ibo-triple-crown", groupName: "IBO Triple Crown", groupType: "IBO Triple Crown", ownerID: "IBO" },
+    { groupId: "known-destination", groupName: "Major Destination", groupType: "destination", ownerID: null },
   ]) {
     assert.equal(classifyEvent(event({ group })).eventType, "destination", group.groupId);
   }
@@ -101,8 +101,8 @@ test("allowlist entries carry stable identities, approved designation, official 
 });
 
 test("Association affiliation, fee, venue type, and unverified title do not assign Destination", () => {
-  for (const AssocID of ["NFAA", "USA_ARCHERY", "ASA", "IBO"]) {
-    assert.equal(classifyEvent(event({ sanctioningAssociationIds: [AssocID] })).eventType, "local", AssocID);
+  for (const orgId of ["NFAA", "USA_ARCHERY", "ASA", "IBO"]) {
+    assert.equal(classifyEvent(event({ sanctioningAssociationIds: [orgId] })).eventType, "local", orgId);
   }
   assert.equal(classifyEvent(event({ sname: "TAC Youth Club Shoot" })).eventType, "local");
   assert.equal(classifyEvent(event({ sname: "Redding Bowmen Monthly Shoot" })).eventType, "local");

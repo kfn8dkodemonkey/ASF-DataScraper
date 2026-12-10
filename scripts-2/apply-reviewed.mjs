@@ -4,7 +4,7 @@ import path from "node:path";
 import mongoose from "mongoose";
 import ShootV2Schema from "./models/ShootV2Schema.mjs";
 import VenueV2Schema from "./models/VenueV2Schema.mjs";
-import { insertOnly } from "./insert-only.mjs";
+import { insertOnly, resolveOrganizationOwner } from "./insert-only.mjs";
 import { isValidShootId } from "./shoot-id.mjs";
 import { applyEventClassification, validateV2Candidate } from "./candidate-validator.mjs";
 import { DATABASE_TARGETS, SCRAPER_DATABASE_NAME } from "./database-config.mjs";
@@ -38,9 +38,9 @@ for (const record of records) {
     reasons.push(...(await schemaErrors(VenueV2Schema, venue)).map(reason => `Invalid Venue: ${reason}`));
   }
   const hasVenueOrganizer = typeof candidate.venueId === "string" && Boolean(candidate.venueId.trim());
-  const hasAssociationOrganizer = typeof candidate.associationId === "string" && Boolean(candidate.associationId.trim());
-  if (hasVenueOrganizer === hasAssociationOrganizer) reasons.push("Exactly one organizing Venue venueId or Association associationId is required");
-  if (!candidate.sname || !isIsoDate(candidate.date) || hasVenueOrganizer === hasAssociationOrganizer) reasons.push("Event name, valid date, and exactly one organizer reference are required to derive shootId");
+  const hasOrganizationOrganizer = typeof candidate.orgId === "string" && Boolean(candidate.orgId.trim());
+  if (hasVenueOrganizer === hasOrganizationOrganizer) reasons.push("Exactly one organizing Venue venueId or Organization orgId is required");
+  if (!candidate.sname || !isIsoDate(candidate.date) || hasVenueOrganizer === hasOrganizationOrganizer) reasons.push("Event name, valid date, and exactly one organizer reference are required to derive shootId");
   else if (!isValidShootId(candidate.shootId, candidate)) reasons.push("shootId must use event name, date, and typed organizer identity");
   if (!isIsoDate(candidate.date) || (candidate.endDate != null && (!isIsoDate(candidate.endDate) || candidate.endDate < candidate.date))) reasons.push("Valid ISO event dates are required");
   applyEventClassification(candidate);
@@ -66,7 +66,7 @@ if (apply && (eligible.length || validStandaloneVenues.length)) {
   try {
     const Shoot = mongoose.models.ReviewedShootV2 || mongoose.model("ReviewedShootV2", ShootV2Schema);
     const Venue = mongoose.models.ReviewedVenueV2 || mongoose.model("ReviewedVenueV2", VenueV2Schema);
-    const associations = mongoose.connection.db.collection("associations");
+    const organizations = mongoose.connection.db.collection("organizations");
     const groups = mongoose.connection.db.collection("shootGroups");
     const writtenVenues = new Set();
     for (const { normalizedCandidate: candidate } of validStandaloneVenues) {
@@ -84,22 +84,21 @@ if (apply && (eligible.length || validStandaloneVenues.length)) {
         const venue = await Venue.findOne({ venueId: candidate.venueId }).lean();
         if (!venue && candidate.venue?.venueId !== candidate.venueId) { rejected.push({ status: "needs_review", normalizedCandidate: candidate, reasons: [`Venue ${candidate.venueId} must exist before importing this Shoot`] }); continue; }
       } else {
-        const association = await associations.findOne({ AssocID: candidate.associationId }, { projection: { AssocID: 1 } });
-        if (!association) { rejected.push({ status: "needs_review", normalizedCandidate: candidate, reasons: [`Association ${candidate.associationId} must exist before importing this Shoot`] }); continue; }
+        const organizer = await resolveOrganizationOwner(mongoose.connection.db, candidate.orgId);
+        if (organizer.status !== "resolved") { rejected.push({ status: "needs_review", normalizedCandidate: candidate, reasons: [`Organization ${candidate.orgId} must resolve to exactly one existing Venue or Organization before importing this Shoot`] }); continue; }
       }
       if (candidate.group?.groupId) {
         const group = await groups.findOne({ groupId: candidate.group.groupId });
         if (!group) { rejected.push({ status: "needs_review", normalizedCandidate: candidate, reasons: [`Shoot group ${candidate.group.groupId} must exist before importing this Shoot`] }); continue; }
-        if (group.groupName !== candidate.group.groupName || group.groupType !== candidate.group.groupType || (group.ownerAssociationId ?? null) !== (candidate.group.ownerAssociationId ?? null)) {
+        if (group.groupName !== candidate.group.groupName || group.groupType !== candidate.group.groupType || (group.ownerID ?? null) !== (candidate.group.ownerID ?? null)) {
           rejected.push({ status: "needs_review", normalizedCandidate: candidate, reasons: [`Shoot group metadata does not match catalog record ${candidate.group.groupId}`] }); continue;
         }
       }
       const ids = [...(candidate.sanctioningAssociationIds || [])];
-      if (candidate.group?.ownerAssociationId) ids.push(candidate.group.ownerAssociationId);
-      const found = ids.length ? await associations.find({ AssocID: { $in: ids } }, { projection: { AssocID: 1 } }).toArray() : [];
-      const present = new Set(found.map(item => item.AssocID));
+      const found = ids.length ? await organizations.find({ orgId: { $in: ids }, organizationType: "Association" }, { projection: { orgId: 1 } }).toArray() : [];
+      const present = new Set(found.map(item => item.orgId));
       const missing = ids.filter(id => !present.has(id));
-      if (missing.length) { rejected.push({ status: "needs_review", normalizedCandidate: candidate, reasons: [`Missing canonical Associations: ${missing.join(", ")}`] }); continue; }
+      if (missing.length) { rejected.push({ status: "needs_review", normalizedCandidate: candidate, reasons: [`Missing canonical Association Organizations: ${missing.join(", ")}`] }); continue; }
       const result = await insertOnly(Shoot, { shootId: candidate.shootId }, candidate, "Shoot");
       if (result.inserted) inserted++; else existing++;
     }

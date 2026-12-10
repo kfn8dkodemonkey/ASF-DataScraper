@@ -181,7 +181,7 @@ test("the 20 audited NASP detail pages extract event identity and their own main
       assert.equal(candidate.eventLocation, null);
     }
     assert.equal(candidate.venueId, null);
-    assert.equal(candidate.associationId, undefined);
+    assert.equal(candidate.orgId, undefined);
     assert.ok(row.reasons.includes("Source does not explicitly identify a host or organizer"));
     assert.ok(row.diagnostics.some(item => item.code === "organizer_unknown"));
   }

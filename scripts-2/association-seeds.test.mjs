@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import AssociationV2Schema from "./models/AssociationV2Schema.mjs";
 import { NATIONAL_MASTERS } from "./scrapers/associations/seedNationalAssociations.mjs";
 import { NASP_ASSOCIATION } from "./scrapers/associations/seedNaspAssociation.mjs";
+import { EVENT_ORGANIZATION_SEEDS } from "./scrapers/organizations/seedEventOrganizations.mjs";
 import { associationRulesReviewReasons, validateAssociation } from "./scrapers/associations/association-seed-utils.mjs";
 import { ASSOCIATION_RULES_URLS, isVerifiedAssociationRulesUrl } from "./scrapers/associations/association-rules-policy.mjs";
 import { isValidRulesUrl } from "./models/AssociationV2Schema.mjs";
@@ -16,21 +17,32 @@ const APPROVED_IDS = ["NFAA", "USA_ARCHERY", "ASA", "IBO", "NASP"];
 
 test("all five approved Association seeds use their official rules landing page", () => {
   const records = [...NATIONAL_MASTERS, NASP_ASSOCIATION];
-  assert.deepEqual(records.map(record => record.AssocID), APPROVED_IDS);
+  assert.deepEqual(records.map(record => record.orgId), APPROVED_IDS);
 
   for (const record of records) {
     assert.deepEqual(validateAssociation(record), []);
-    assert.equal(record.rulesUrl, ASSOCIATION_RULES_URLS[record.AssocID]);
+    assert.equal(record.rulesUrl, ASSOCIATION_RULES_URLS[record.orgId]);
     assert.deepEqual(associationRulesReviewReasons(record), []);
     assert.equal(Object.hasOwn(record, "ruleBooks"), false);
     assert.equal(Object.hasOwn(record, "source"), true);
     assert.equal(Object.hasOwn(record, "isVerified"), false);
-    assert.equal(Object.hasOwn(record, "isClaimed"), false);
+    assert.equal(record.isClaimed, false);
+    assert.equal(record.organizationType, "Association");
 
     const document = new Association(record);
-    assert.equal(document.validateSync(), undefined, record.AssocID);
+    assert.equal(document.validateSync(), undefined, record.orgId);
     assert.deepEqual(document.source.toObject(), record.source);
     assert.equal(document.rulesUrl, record.rulesUrl);
+  }
+});
+
+test("TAC and R100 are seeded as unclaimed Event Organizations, not Associations", () => {
+  assert.deepEqual(EVENT_ORGANIZATION_SEEDS.map(record => record.orgId), ["TAC", "R100"]);
+  for (const record of EVENT_ORGANIZATION_SEEDS) {
+    assert.equal(record.organizationType, "Event Organization");
+    assert.equal(record.isClaimed, false);
+    assert.deepEqual(validateAssociation(record), []);
+    assert.equal(new Association(record).validateSync(), undefined);
   }
 });
 
@@ -73,10 +85,10 @@ test("unverified and missing rules pages are flagged for review without making n
 
 test("Association catalog identifiers remain unchanged for Shoot and Venue references", () => {
   const records = [...NATIONAL_MASTERS, NASP_ASSOCIATION];
-  assert.deepEqual(records.map(record => record.AssocID), ["NFAA", "USA_ARCHERY", "ASA", "IBO", "NASP"]);
+  assert.deepEqual(records.map(record => record.orgId), ["NFAA", "USA_ARCHERY", "ASA", "IBO", "NASP"]);
   for (const record of records) {
     const document = new Association(record);
-    assert.equal(document.validateSync(), undefined, record.AssocID);
+    assert.equal(document.validateSync(), undefined, record.orgId);
   }
 });
 
@@ -86,7 +98,7 @@ test("existing Shoot and Venue Association relationship fields remain valid", ()
   const shoot = new Shoot({
     shootId: sourceAssociationShootId("Catalog Compatibility", "2027-01-01", "NFAA"),
     sname: "Catalog Compatibility",
-    associationId: "NFAA",
+    orgId: "NFAA",
     date: "2027-01-01",
     eventLocation: null,
     sanctioningAssociationIds: ["NFAA"],

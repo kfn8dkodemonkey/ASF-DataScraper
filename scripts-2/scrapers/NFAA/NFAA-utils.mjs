@@ -63,8 +63,8 @@ export async function writeVenues(venues, apply) {
   const Venue = mongoose.models.NFAAVenueV2 || mongoose.model("NFAAVenueV2", VenueV2Schema);
   await mongoose.connect(process.env.MONGODB_URI, { dbName: DATABASE_TARGETS.development });
   try {
-    const association = await mongoose.connection.db.collection("associations").findOne({ AssocID: ASSOCIATION_ID });
-    if (!association) throw new Error("Association NFAA must already exist by canonical AssocID before --apply");
+    const association = await mongoose.connection.db.collection("organizations").findOne({ orgId: ASSOCIATION_ID, organizationType: "Association" });
+    if (!association) throw new Error("Association NFAA must already exist by canonical orgId before --apply");
     for (const candidate of located.ready) {
       const { isClaimed, ...fields } = candidate;
       const result = await insertOnly(Venue, { venueId: fields.venueId }, { ...fields, isClaimed: false }, "Venue");
@@ -88,8 +88,8 @@ export async function writeShoots(shoots, apply) {
   const Shoot = mongoose.models.NFAAShootV2 || mongoose.model("NFAAShootV2", ShootV2Schema);
   await mongoose.connect(process.env.MONGODB_URI, { dbName: DATABASE_TARGETS.development });
   try {
-    const association = await mongoose.connection.db.collection("associations").findOne({ AssocID: ASSOCIATION_ID });
-    if (!association) throw new Error("Association NFAA must already exist by canonical AssocID before --apply");
+    const association = await mongoose.connection.db.collection("organizations").findOne({ orgId: ASSOCIATION_ID, organizationType: "Association" });
+    if (!association) throw new Error("Association NFAA must already exist by canonical orgId before --apply");
     let inserted = 0;
     for (const candidate of shoots) {
       const result = await insertOnly(Shoot, { shootId: candidate.shootId }, candidate, "Shoot");
@@ -106,8 +106,8 @@ export async function writeGroups(groups, apply) {
   const Group = mongoose.models.NFAAShootGroupV2 || mongoose.model("NFAAShootGroupV2", ShootGroupV2Schema);
   await mongoose.connect(process.env.MONGODB_URI, { dbName: DATABASE_TARGETS.development });
   try {
-    const association = await mongoose.connection.db.collection("associations").findOne({ AssocID: ASSOCIATION_ID });
-    if (!association) throw new Error("Association NFAA must already exist by canonical AssocID before --apply");
+    const association = await mongoose.connection.db.collection("organizations").findOne({ orgId: ASSOCIATION_ID, organizationType: "Association" });
+    if (!association) throw new Error("Association NFAA must already exist by canonical orgId before --apply");
     let inserted = 0;
     for (const candidate of groups) {
       const result = await insertOnlyCollection(Group.collection, { groupId: candidate.groupId }, candidate, "ShootGroup");

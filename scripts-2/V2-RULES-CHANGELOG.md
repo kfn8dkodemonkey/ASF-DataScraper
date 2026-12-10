@@ -32,3 +32,29 @@ For each approved contract change, add a dated entry describing the changed
 rule, affected schemas/shared utilities, compatibility considerations, and
 tests or validation performed. Do not record unapproved proposals as active
 rules.
+
+## 2026-12-10 — Organization and ShootGroup owner contract
+
+- Added `organizations` as the canonical organization catalog. Existing
+  Association identifiers and approved data are retained as Organizations
+  with `organizationType: "Association"`; TAC and R100 are source-confirmed
+  `Event Organization` records. Organizations include `isClaimed` and
+  Venue-compatible `accOwner` fields.
+- Renamed Shoot organizer `associationId` to `orgId`; the exactly-one organizer
+  rule is now `venueId` XOR `orgId`. Kept the legacy `::association::` segment
+  in deterministic IDs so existing IDs do not change.
+- Renamed canonical and embedded ShootGroup `ownerAssociationId` to required
+  `ownerID`. A group owner resolves to exactly one Venue or Organization.
+- Constrained sanctioning and Association affiliation references to
+  Organizations classified as Association. Organizer, sanctioning, group
+  ownership, and eventLocation remain independent.
+- New Organizations are unclaimed; validated updates are permitted only for
+  unclaimed Organizations. Claimed Organizations are protected at the write
+  predicate. ShootGroups use the referenced owner's claim state; Shoot
+  persistence remains insert-only and new Shoot discovery remains allowed for
+  claimed organizers.
+- Added a preview-first, explicitly targeted `ASFinder-Dev` migration proposal
+  that retains the legacy `associations` collection and reports conflicts
+  without guessing. No migration was executed.
+- Validation: `npm test`, `npm run validate:v2`, and `git diff --check` are
+  required for this contract revision; results are recorded in the task report.

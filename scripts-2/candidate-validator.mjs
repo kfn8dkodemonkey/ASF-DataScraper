@@ -1,5 +1,6 @@
 import { classifyEvent } from "./event-classifier.mjs";
 import { isValidShootId, structuralId } from "./shoot-id.mjs";
+import { isValidRulesUrl } from "./models/rules-url.mjs";
 
 const structuralVenueId = (name, city, state) => {
   if ([name, city, state].some(value => typeof value !== "string" || !value.trim() || /^(?:tbd|unknown|n\/a)$/i.test(value.trim()))) return null;
@@ -13,6 +14,18 @@ const isoDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test
 export function validateV2Candidate(candidate, kind) {
   const reasons = [];
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return ["Candidate must be an object"];
+  if (kind === "Organization") {
+    if (typeof candidate.orgId !== "string" || !candidate.orgId.trim()) reasons.push("Organization requires orgId");
+    if (typeof candidate.orgName !== "string" || !candidate.orgName.trim()) reasons.push("Organization requires orgName");
+    if (!["Association", "Event Organization"].includes(candidate.organizationType)) reasons.push("organizationType must be Association or Event Organization");
+    if (candidate.isClaimed !== false) reasons.push("New scraper Organizations must set isClaimed:false");
+    if (typeof candidate.accOwner !== "string") reasons.push("accOwner must be a string");
+    if (candidate.organizationType === "Association" && (typeof candidate.acronym !== "string" || !candidate.acronym.trim())) reasons.push("Association Organizations require an acronym");
+    if (candidate.organizationType === "Event Organization" && (candidate.parentID || candidate.inheritsRulesFromParent)) reasons.push("Event Organizations cannot use Association affiliation fields");
+    if (!isValidRulesUrl(candidate.rulesUrl)) reasons.push("rulesUrl must be a verified HTTPS webpage URL or null; document downloads are not allowed");
+    if (Object.hasOwn(candidate, "AssocID") || Object.hasOwn(candidate, "assocName")) reasons.push("Legacy Association identity fields are not supported in Organizations");
+    return reasons;
+  }
   if (kind === "Venue") {
     const expected = structuralVenueId(candidate.vname, candidate.location?.city, candidate.location?.state);
     if (!expected || candidate.venueId !== expected) reasons.push("Venue requires source-confirmed name, city, state, and matching structural venueId");
@@ -28,10 +41,11 @@ export function validateV2Candidate(candidate, kind) {
   if (kind !== "Shoot") return [`Unsupported candidate kind: ${kind}`];
   applyEventClassification(candidate);
   const hasVenueOrganizer = typeof candidate.venueId === "string" && Boolean(candidate.venueId.trim());
-  const hasAssociationOrganizer = typeof candidate.associationId === "string" && Boolean(candidate.associationId.trim());
-  if (hasVenueOrganizer === hasAssociationOrganizer) reasons.push("Shoot requires exactly one organizing Venue venueId or Association associationId");
-  if (candidate.associationId != null && (typeof candidate.associationId !== "string" || !candidate.associationId.trim())) reasons.push("associationId must be a non-empty canonical Association AssocID");
-  if (!candidate.sname?.trim() || !isoDate(candidate.date) || hasVenueOrganizer === hasAssociationOrganizer) reasons.push("Shoot requires event name, valid ISO date, and exactly one organizer reference");
+  const hasOrgOrganizer = typeof candidate.orgId === "string" && Boolean(candidate.orgId.trim());
+  if (Object.hasOwn(candidate, "associationId")) reasons.push("associationId is no longer supported; use orgId");
+  if (hasVenueOrganizer === hasOrgOrganizer) reasons.push("Shoot requires exactly one organizing Venue venueId or Organization orgId");
+  if (candidate.orgId != null && (typeof candidate.orgId !== "string" || !candidate.orgId.trim())) reasons.push("orgId must be a non-empty canonical Organization orgId");
+  if (!candidate.sname?.trim() || !isoDate(candidate.date) || hasVenueOrganizer === hasOrgOrganizer) reasons.push("Shoot requires event name, valid ISO date, and exactly one organizer reference");
   if (candidate.endDate != null && (!isoDate(candidate.endDate) || candidate.endDate < candidate.date)) reasons.push("endDate must be a valid ISO date on or after date");
   for (const field of ["description", "entryFee", "registrationUrl"]) {
     if (candidate[field] != null && typeof candidate[field] !== "string") reasons.push(`${field} must be a string when provided`);
@@ -68,7 +82,7 @@ export function validateV2Candidate(candidate, kind) {
   if (candidate.isClaimed !== undefined) reasons.push("Shoot must not include isClaimed");
   if (typeof candidate.isLeague !== "boolean") reasons.push("New scraper Shoots must set isLeague to a Boolean");
   if (candidate.group != null) reasons.push(...validateV2Group(candidate.group).map(reason => `Invalid Shoot group: ${reason}`));
-  if (candidate.sname && isoDate(candidate.date) && hasVenueOrganizer !== hasAssociationOrganizer
+  if (candidate.sname && isoDate(candidate.date) && hasVenueOrganizer !== hasOrgOrganizer
       && !isValidShootId(candidate.shootId, candidate)) reasons.push("shootId must use the event name, date, and typed organizer identity, with optional positive multi-location suffix");
   const location = candidate.eventLocation;
   if (location != null && (Array.isArray(location) || typeof location !== "object")) reasons.push("eventLocation must be one flat object or null");
@@ -77,8 +91,8 @@ export function validateV2Candidate(candidate, kind) {
   if (location && ((location.city == null) !== (location.state == null) || (location.city != null && (!String(location.city).trim() || !String(location.state).trim() || /^(?:tbd|unknown|n\/a)$/i.test(`${location.city} ${location.state}`.trim()))))) reasons.push("eventLocation city and state must both be source-confirmed or both be null");
   if (location?.city && location?.state && (!Number.isFinite(location.lat) || !Number.isFinite(location.lng))) reasons.push("Known eventLocation city/state require numeric geocoded coordinates");
   if (location && location.name != null && typeof location.name !== "string") reasons.push("eventLocation name must be a source-provided string or null");
-  if (Array.isArray(candidate.sanctioningAssociationIds) === false) reasons.push("sanctioningAssociationIds must be an array of canonical AssocID values");
-  else if (candidate.sanctioningAssociationIds.some(id => typeof id !== "string" || !id.trim())) reasons.push("sanctioningAssociationIds must contain non-empty canonical AssocID strings");
+  if (Array.isArray(candidate.sanctioningAssociationIds) === false) reasons.push("sanctioningAssociationIds must be an array of canonical orgId values");
+  else if (candidate.sanctioningAssociationIds.some(id => typeof id !== "string" || !id.trim())) reasons.push("sanctioningAssociationIds must contain non-empty canonical orgId strings");
   return reasons;
 }
 
@@ -105,7 +119,8 @@ export function validateV2Group(candidate) {
   if (typeof candidate.groupId !== "string" || !candidate.groupId.trim()) reasons.push("ShootGroup requires groupId");
   if (typeof candidate.groupName !== "string" || !candidate.groupName.trim()) reasons.push("ShootGroup requires groupName");
   if (candidate.groupType != null && !["league", "series", "destination", "assocLeague", "assocSeries", "assocCircuit", "localLeague", "localSeries", "localCircuit", "TAC", "R100", "ASA Pro/Am", "IBO Triple Crown"].includes(candidate.groupType)) reasons.push("ShootGroup groupType is not in the V2 catalog");
-  if (candidate.ownerAssociationId != null && (typeof candidate.ownerAssociationId !== "string" || !candidate.ownerAssociationId.trim())) reasons.push("ownerAssociationId must be a canonical AssocID or null");
+  if (typeof candidate.ownerID !== "string" || !candidate.ownerID.trim()) reasons.push("ShootGroup requires exactly one non-empty Venue venueId or Organization orgId ownerID");
+  if (Object.hasOwn(candidate, "ownerAssociationId")) reasons.push("ownerAssociationId is no longer supported; use ownerID");
   return reasons;
 }
 

@@ -2,14 +2,14 @@ import "dotenv/config";
 import mongoose from "mongoose";
 import ShootGroupV2Schema from "../../models/ShootGroupV2Schema.mjs";
 import { DATABASE_TARGETS, SCRAPER_DATABASE_NAME } from "../../database-config.mjs";
-import { insertOnlyCollection } from "../../insert-only.mjs";
+import { insertOnlyCollection, resolveOrganizationOwner } from "../../insert-only.mjs";
 
 export const ARCHERY_PROGRAM_GROUPS = [
   {
     groupId: "tac",
     groupName: "TAC",
     groupType: "TAC",
-    ownerAssociationId: null,
+    ownerID: "TAC",
     description: "Total Archery Challenge events.",
     source: { name: "Total Archery Challenge", url: "https://totalarcherychallenge.com/pages/events", externalId: "TAC" },
   },
@@ -17,7 +17,7 @@ export const ARCHERY_PROGRAM_GROUPS = [
     groupId: "r100",
     groupName: "R100",
     groupType: "R100",
-    ownerAssociationId: null,
+    ownerID: "R100",
     description: "R100 National Archery Tour events.",
     source: { name: "R100 National Archery Tour", url: "https://www.r100.org/", externalId: "R100" },
   },
@@ -25,7 +25,7 @@ export const ARCHERY_PROGRAM_GROUPS = [
     groupId: "asa-pro-am",
     groupName: "ASA Pro/Am",
     groupType: "ASA Pro/Am",
-    ownerAssociationId: "ASA",
+    ownerID: "ASA",
     description: "Archery Shooters Association Pro/Am events.",
     source: { name: "Archery Shooters Association", url: "https://asaarchery.com/pro-am/", externalId: "ASA Pro/Am" },
   },
@@ -33,7 +33,7 @@ export const ARCHERY_PROGRAM_GROUPS = [
     groupId: "ibo-triple-crown",
     groupName: "IBO Triple Crown",
     groupType: "IBO Triple Crown",
-    ownerAssociationId: "IBO",
+    ownerID: "IBO",
     description: "International Bowhunting Organization Triple Crown events.",
     source: { name: "International Bowhunting Organization", url: "https://iboarchery.com/", externalId: "IBO Triple Crown" },
   },
@@ -51,11 +51,11 @@ export async function seedArcheryProgramGroups({ apply = process.argv.includes("
     const Group = mongoose.models.ShootGroupV2 || mongoose.model("ShootGroupV2", ShootGroupV2Schema);
     await mongoose.connect(process.env.MONGODB_URI, { dbName: DATABASE_TARGETS.development });
     try {
-      const associations = mongoose.connection.db.collection("associations");
-      const ownerIds = [...new Set(ARCHERY_PROGRAM_GROUPS.map((group) => group.ownerAssociationId).filter(Boolean))];
-      const found = new Set((await associations.find({ AssocID: { $in: ownerIds } }, { projection: { AssocID: 1 } }).toArray()).map((item) => item.AssocID));
-      const missing = ownerIds.filter((id) => !found.has(id));
-      if (missing.length) throw new Error(`Required owner Associations are missing: ${missing.join(", ")}`);
+      const associations = mongoose.connection.db.collection("organizations");
+      const ownerIds = [...new Set(ARCHERY_PROGRAM_GROUPS.map((group) => group.ownerID))];
+      const resolutions = await Promise.all(ownerIds.map(ownerID => resolveOrganizationOwner(mongoose.connection.db, ownerID)));
+      const invalid = ownerIds.filter((_, index) => resolutions[index].status !== "resolved");
+      if (invalid.length) throw new Error(`ShootGroup owners are unresolved or ambiguous: ${invalid.join(", ")}`);
 
       for (const group of ARCHERY_PROGRAM_GROUPS) {
         const result = await insertOnlyCollection(Group.collection, { groupId: group.groupId }, group, "ShootGroup");

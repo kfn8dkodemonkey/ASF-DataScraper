@@ -1,7 +1,7 @@
 /**
  * Deterministic Shoot IDs. Venue organizer IDs retain the legacy formula.
- * Association IDs use a punctuation-delimited namespace that cannot occur in
- * structurally cleaned Venue IDs.
+ * Organization IDs retain the legacy association namespace so migrated
+ * Association-organized Shoot IDs remain stable.
  */
 export function structuralId(...parts) {
   return parts.map(value => String(value ?? "").normalize("NFKD")
@@ -11,10 +11,10 @@ export function structuralId(...parts) {
 
 export function shootIdBase(candidate = {}) {
   const hasVenue = typeof candidate.venueId === "string" && Boolean(candidate.venueId.trim());
-  const hasAssociation = typeof candidate.associationId === "string" && Boolean(candidate.associationId.trim());
-  if (hasVenue === hasAssociation || !candidate.sname?.trim() || !candidate.date?.trim()) return null;
+  const hasOrganization = typeof candidate.orgId === "string" && Boolean(candidate.orgId.trim());
+  if (hasVenue === hasOrganization || !candidate.sname?.trim() || !candidate.date?.trim()) return null;
   if (hasVenue) return structuralId(candidate.sname, candidate.date, candidate.venueId);
-  return `${structuralId(candidate.sname, candidate.date)}::association::${structuralId(candidate.associationId)}`;
+  return `${structuralId(candidate.sname, candidate.date)}::association::${structuralId(candidate.orgId)}`;
 }
 
 export function isValidShootId(value, candidate = {}) {

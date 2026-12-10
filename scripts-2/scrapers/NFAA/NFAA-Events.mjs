@@ -432,8 +432,8 @@ function getShootTitle(title) {
   return value;
 }
 
-function buildGroup(groupId, groupName, groupType, externalId, ownerAssociationId = "NFAA") {
-  return { groupId, groupName, groupType, ownerAssociationId, description: null, source: { name: SOURCE_NAME, url: SOURCE_URL, externalId } };
+function buildGroup(groupId, groupName, groupType, externalId, ownerID = "NFAA") {
+  return { groupId, groupName, groupType, ownerID, description: null, source: { name: SOURCE_NAME, url: SOURCE_URL, externalId } };
 }
 
 function isOrganizationHost(value) {
@@ -541,7 +541,7 @@ export function normalizeNfaaCalendar(html, { now = new Date() } = {}) {
       isDestination: false,
       eventLocation: parsed.city && parsed.state ? { name: null, address: parsed.eventLocation?.address || null, city: parsed.city, state: parsed.state, zip: null, lat: null, lng: null } : null,
       group: /Indoor Sectionals\s*&\s*National Series 2027/i.test(parsed.eventTitle)
-        ? { groupId: "nfaa-indoor-national-series-2027", groupName: "NFAA Indoor National Series 2027", groupType: "series", ownerAssociationId: "NFAA" }
+        ? { groupId: "nfaa-indoor-national-series-2027", groupName: "NFAA Indoor National Series 2027", groupType: "series", ownerID: "NFAA" }
         : null,
       // Official NFAA calendar inclusion establishes this Shoot relationship only.
       sanctioningAssociationIds: ["NFAA"],
@@ -668,7 +668,7 @@ export async function scrapeNfaaEvents({
     const shoot = record.normalizedCandidate;
     const explicitAssociationOrganizerId = canonicalNfaaOrganizerId(record.hostName);
     if (explicitAssociationOrganizerId) {
-      shoot.associationId = explicitAssociationOrganizerId;
+      shoot.orgId = explicitAssociationOrganizerId;
       delete shoot.venueId;
     }
     if (record.sourceId === "38612" && /^Rumble Royale\s+-\s+Northeast Winter Indoor Series$/i.test(title)) {
@@ -677,14 +677,14 @@ export async function scrapeNfaaEvents({
         groupId: "northeast-winter-indoor-series",
         groupName: "Northeast Winter Indoor Series",
         groupType: "series",
-        ownerAssociationId: null,
+        ownerID: null,
       };
       const group = buildGroup(shoot.group.groupId, shoot.group.groupName, shoot.group.groupType, record.sourceId, null);
       group.description = "The official event page identifies Rumble Royale as one of three tournaments in the Northeast Winter Indoor Series, with series finals after the last event.";
       groups.set(group.groupId, group);
       shoot.sname = "Rumble Royale";
     }
-    if (shoot.group && !groups.has(shoot.group.groupId)) groups.set(shoot.group.groupId, buildGroup(shoot.group.groupId, shoot.group.groupName, shoot.group.groupType, record.sourceId, shoot.group.ownerAssociationId));
+    if (shoot.group && !groups.has(shoot.group.groupId)) groups.set(shoot.group.groupId, buildGroup(shoot.group.groupId, shoot.group.groupName, shoot.group.groupType, record.sourceId, shoot.group.ownerID));
     const eventLocation = shoot.eventLocation;
     let venue = null;
     if (explicitAssociationOrganizerId) {

@@ -3,8 +3,10 @@ import mongoose from "mongoose";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DATABASE_TARGETS, SCRAPER_DATABASE_NAME } from "../../database-config.mjs";
-import { isValidRulesUrl } from "../../models/AssociationV2Schema.mjs";
+import { isValidRulesUrl } from "../../models/rules-url.mjs";
 import { isVerifiedAssociationRulesUrl } from "./association-rules-policy.mjs";
+import { validateV2Candidate } from "../../candidate-validator.mjs";
+import { insertOnlyCollection } from "../../insert-only.mjs";
 
 const REVIEW_LOG_DIR = path.resolve(process.cwd(), "scripts-2", "review_log");
 
@@ -13,20 +15,20 @@ function csvCell(value) {
   return `"${String(text).replace(/"/g, '""')}"`;
 }
 
-export function validateAssociation(record) {
-  const reasons = [];
-  if (record.description?.startsWith("State branch name is missing")) reasons.push(record.description);
-  if (!record.AssocID || typeof record.AssocID !== "string") reasons.push("AssocID is required");
-  if (!record.assocName || typeof record.assocName !== "string") reasons.push("assocName is required");
-  if (!record.acronym || typeof record.acronym !== "string") reasons.push("acronym is required");
-  if (Object.hasOwn(record, "ruleBooks")) reasons.push("ruleBooks is no longer supported; provide rulesUrl instead");
-  if (!isValidRulesUrl(record.rulesUrl)) reasons.push("rulesUrl must be a verified HTTPS webpage URL or null; document downloads are not allowed");
+export function validateOrganization(record) {
+  const reasons = validateV2Candidate(record, "Organization");
+  if (record?.description?.startsWith("State branch name is missing")) reasons.push(record.description);
+  if (Object.hasOwn(record || {}, "ruleBooks")) reasons.push("ruleBooks is no longer supported; provide rulesUrl instead");
+  if (record?.organizationType === "Association" && !isValidRulesUrl(record.rulesUrl)) reasons.push("rulesUrl must be a verified HTTPS webpage URL or null; document downloads are not allowed");
   return reasons;
 }
 
+export const validateAssociation = validateOrganization;
+
 export function associationRulesReviewReasons(record) {
+  if (record.organizationType !== "Association") return [];
   if (record.rulesUrl === null || record.rulesUrl === undefined) return ["No verified official rules landing page configured"];
-  if (!isVerifiedAssociationRulesUrl(record.AssocID, record.rulesUrl)) return ["rulesUrl is not in the approved official landing-page catalog"];
+  if (!isVerifiedAssociationRulesUrl(record.orgId, record.rulesUrl)) return ["rulesUrl is not in the approved official landing-page catalog"];
   return [];
 }
 
@@ -42,16 +44,23 @@ async function writeReviewFiles({ records, seedName, runTimestamp, apply }) {
     if (error.code !== "ENOENT") throw error;
   }
   const priorRecords = Array.isArray(priorDocument?.records) ? priorDocument.records : [];
-  const recordsById = new Map(priorRecords.map((entry) => [entry.AssocID, entry]));
+  const recordsById = new Map(priorRecords.map((entry) => {
+    const orgId = entry.orgId ?? entry.AssocID;
+    const normalized = { ...entry, orgId, orgName: entry.orgName ?? entry.assocName };
+    delete normalized.AssocID;
+    delete normalized.assocName;
+    return [orgId, normalized];
+  }).filter(([orgId]) => orgId));
 
   for (const record of records) {
     const candidate = record.normalizedCandidate;
-    if (!candidate?.AssocID) continue;
-    const prior = recordsById.get(candidate.AssocID);
+    if (!candidate?.orgId) continue;
+    const prior = recordsById.get(candidate.orgId);
     const candidateChanged = prior && JSON.stringify(prior.normalizedCandidate) !== JSON.stringify(candidate);
-    recordsById.set(candidate.AssocID, {
-      AssocID: candidate.AssocID,
-      assocName: candidate.assocName,
+    recordsById.set(candidate.orgId, {
+      orgId: candidate.orgId,
+      orgName: candidate.orgName,
+      organizationType: candidate.organizationType,
       acronym: candidate.acronym,
       scope: candidate.scope,
       state: candidate.state ?? null,
@@ -68,9 +77,9 @@ async function writeReviewFiles({ records, seedName, runTimestamp, apply }) {
     });
   }
 
-  const storedRecords = [...recordsById.values()].sort((left, right) => left.AssocID.localeCompare(right.AssocID));
+  const storedRecords = [...recordsById.values()].sort((left, right) => left.orgId.localeCompare(right.orgId));
   const document = {
-    scope: "all Associations",
+    scope: "all Organizations",
     seedName,
     runTimestamp,
     databaseTarget: DATABASE_TARGETS.development,
@@ -84,7 +93,7 @@ async function writeReviewFiles({ records, seedName, runTimestamp, apply }) {
   };
   await fs.writeFile(jsonPath, `${JSON.stringify(document, null, 2)}\n`);
 
-  const columns = ["seedName", "runTimestamp", "databaseTarget", "applyStatus", "AssocID", "assocName", "acronym", "scope", "state", "parentID", "status", "isPlaceholder", "reviewStatus", "reviewNotes", "reviewReasons", "sourceUrl", "sourceExternalId", "lastSeenAt", "normalizedCandidate"];
+  const columns = ["seedName", "runTimestamp", "databaseTarget", "applyStatus", "orgId", "orgName", "organizationType", "acronym", "scope", "state", "parentID", "status", "isPlaceholder", "reviewStatus", "reviewNotes", "reviewReasons", "sourceUrl", "sourceExternalId", "lastSeenAt", "normalizedCandidate"];
   const lines = [
     columns.map(csvCell).join(","),
     ...storedRecords.map((record) => columns.map((key) => csvCell({
@@ -99,7 +108,7 @@ async function writeReviewFiles({ records, seedName, runTimestamp, apply }) {
   return { jsonPath, csvPath, records: storedRecords.length };
 }
 
-export async function runAssociationSeed({ seedName, records, requiredParentIds = [], apply = process.argv.includes("--apply") }) {
+export async function runOrganizationSeed({ seedName, records, requiredParentIds = [], apply = process.argv.includes("--apply") }) {
   if (SCRAPER_DATABASE_NAME !== DATABASE_TARGETS.development) {
     throw new Error(`${seedName} is restricted to ${DATABASE_TARGETS.development}; current target is ${SCRAPER_DATABASE_NAME}`);
   }
@@ -108,53 +117,45 @@ export async function runAssociationSeed({ seedName, records, requiredParentIds 
   const reviewRecords = [];
   const rulesReviewById = new Map();
   for (const record of records) {
-    const reasons = validateAssociation(record);
-    if (reasons.length) discardedRecords.push({ status: "discarded", sourceUrl: record.source?.url ?? null, reasons, normalizedCandidate: record });
+    const normalized = { ...record, isClaimed: record.isClaimed ?? false, accOwner: record.accOwner ?? "" };
+    const reasons = validateOrganization(normalized);
+    if (reasons.length) discardedRecords.push({ status: "discarded", sourceUrl: normalized.source?.url ?? null, reasons, normalizedCandidate: normalized });
     else {
-      validRecords.push(record);
-      const rulesReasons = associationRulesReviewReasons(record);
+      validRecords.push(normalized);
+      const rulesReasons = associationRulesReviewReasons(normalized);
       if (rulesReasons.length) {
-        rulesReviewById.set(record.AssocID, rulesReasons);
-        reviewRecords.push({ status: "review", sourceUrl: record.source?.url ?? null, reasons: rulesReasons, normalizedCandidate: record });
+        rulesReviewById.set(normalized.orgId, rulesReasons);
+        reviewRecords.push({ status: "review", sourceUrl: normalized.source?.url ?? null, reasons: rulesReasons, normalizedCandidate: normalized });
       }
     }
   }
   // An unverified non-null URL is held for review and never persisted. A null
   // URL remains schema-valid and can be inserted while the missing page is flagged.
   const insertableRecords = validRecords.filter(record =>
-    record.rulesUrl == null || isVerifiedAssociationRulesUrl(record.AssocID, record.rulesUrl)
+    record.organizationType !== "Association" || record.rulesUrl == null || isVerifiedAssociationRulesUrl(record.orgId, record.rulesUrl)
   );
 
-  let created = 0;
-  let existing = 0;
+  const counts = { created: 0, updated: 0, skipped: 0, failed: 0 };
   const statuses = new Map();
   if (apply) {
     if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is required for --apply");
     await mongoose.connect(process.env.MONGODB_URI, { dbName: DATABASE_TARGETS.development });
     try {
-      const collection = mongoose.connection.db.collection("associations");
+      const collection = mongoose.connection.db.collection("organizations");
       if (requiredParentIds.length) {
-        const parents = await collection.find({ AssocID: { $in: requiredParentIds } }, { projection: { AssocID: 1 } }).toArray();
-        const found = new Set(parents.map((parent) => parent.AssocID));
-        const missing = requiredParentIds.filter((AssocID) => !found.has(AssocID));
-        if (missing.length) throw new Error(`Required national Associations are missing: ${missing.join(", ")}. Run the national Association seed first.`);
+        const parents = await collection.find({ orgId: { $in: requiredParentIds }, organizationType: "Association" }, { projection: { orgId: 1 } }).toArray();
+        const found = new Set(parents.map((parent) => parent.orgId));
+        const missing = requiredParentIds.filter((orgId) => !found.has(orgId));
+        if (missing.length) throw new Error(`Required parent Association Organizations are missing: ${missing.join(", ")}. Seed Organizations first.`);
       }
       for (const record of insertableRecords) {
-        const prior = await collection.findOne({ AssocID: record.AssocID });
-        if (prior) {
-          existing++;
-          statuses.set(record.AssocID, "existing");
-          continue;
-        }
-        try {
-          await collection.insertOne({ ...record, createdAt: new Date() });
-          created++;
-          statuses.set(record.AssocID, "created");
-        } catch (error) {
-          if (error?.code !== 11000) throw error;
-          existing++;
-          statuses.set(record.AssocID, "existing");
-        }
+        const result = await insertOnlyCollection(collection, { orgId: record.orgId }, { ...record, createdAt: new Date() }, "Organization");
+        const status = result.status || (result.inserted ? "created" : result.updated ? "updated" : result.failed ? "failed" : "skipped");
+        statuses.set(record.orgId, status);
+        if (status === "inserted") counts.created++;
+        else if (status === "updated") counts.updated++;
+        else if (status === "failed") counts.failed++;
+        else counts.skipped++;
       }
     } finally {
       await mongoose.disconnect();
@@ -173,19 +174,18 @@ export async function runAssociationSeed({ seedName, records, requiredParentIds 
       valid: validRecords.length,
       discarded: discardedRecords.length,
       needsReview: reviewRecords.length,
-      created,
-      existing,
+      ...counts,
     },
     validRecords,
     discardedRecords,
     reviewRecords,
     records: [
       ...validRecords.map((normalizedCandidate) => ({
-        status: apply ? (statuses.get(normalizedCandidate.AssocID) ?? "not-written") : "preview",
+        status: apply ? (statuses.get(normalizedCandidate.orgId) ?? "not-written") : "preview",
         sourceUrl: normalizedCandidate.source?.url ?? null,
         sourceExternalId: normalizedCandidate.source?.externalId ?? null,
         reasons: [
-          ...(rulesReviewById.get(normalizedCandidate.AssocID) ?? []),
+          ...(rulesReviewById.get(normalizedCandidate.orgId) ?? []),
           ...(!apply ? ["Read-only run; not written"] : []),
         ],
         normalizedCandidate,
@@ -197,3 +197,5 @@ export async function runAssociationSeed({ seedName, records, requiredParentIds 
   console.log(JSON.stringify({ ...report.counts, target: DATABASE_TARGETS.development, apply, reports }, null, 2));
   return { report, reports };
 }
+
+export const runAssociationSeed = runOrganizationSeed;

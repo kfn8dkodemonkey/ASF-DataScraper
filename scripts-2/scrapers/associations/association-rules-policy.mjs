@@ -7,9 +7,9 @@ export const ASSOCIATION_RULES_URLS = Object.freeze({
   NASP: "https://nasptournaments.org/rules/default.aspx",
 });
 
-export function isVerifiedAssociationRulesUrl(AssocID, rulesUrl) {
+export function isVerifiedAssociationRulesUrl(orgId, rulesUrl) {
   if (rulesUrl === null || rulesUrl === undefined) return false;
-  const approvedUrl = ASSOCIATION_RULES_URLS[AssocID];
+  const approvedUrl = ASSOCIATION_RULES_URLS[orgId];
   if (!approvedUrl) return false;
   try {
     const candidate = new URL(rulesUrl);

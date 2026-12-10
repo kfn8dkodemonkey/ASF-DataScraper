@@ -13,7 +13,7 @@ import { applyEventClassification, moveInvalidCandidatesToReview } from "../../c
 import { processShootCollections } from "../../shoot-processing.mjs";
 
 const SOURCE_URL = "https://asaarchery.com/pro-am/";
-const ASA_GROUP = { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerAssociationId: "ASA" };
+const ASA_GROUP = { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerID: "ASA" };
 const REPORT_DIR = path.resolve(process.cwd(), "scripts-2", "review_log");
 const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 const STATES = { alabama: "AL", alaska: "AK", arizona: "AZ", arkansas: "AR", california: "CA", colorado: "CO", connecticut: "CT", delaware: "DE", florida: "FL", georgia: "GA", hawaii: "HI", idaho: "ID", illinois: "IL", indiana: "IN", iowa: "IA", kansas: "KS", kentucky: "KY", louisiana: "LA", maine: "ME", maryland: "MD", massachusetts: "MA", michigan: "MI", minnesota: "MN", mississippi: "MS", missouri: "MO", montana: "MT", nebraska: "NE", nevada: "NV", "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND", ohio: "OH", oklahoma: "OK", oregon: "OR", pennsylvania: "PA", "rhode island": "RI", "south carolina": "SC", "south dakota": "SD", tennessee: "TN", texas: "TX", utah: "UT", vermont: "VT", virginia: "VA", washington: "WA", "west virginia": "WV", wisconsin: "WI", wyoming: "WY" };
@@ -71,7 +71,7 @@ export function normalizeAsaDestinations(html, { detailPages = [] } = {}) {
       const rawTitle = lines[index - 2] || lines[index - 1] || "Unknown ASA event";
       if (!/(?:pro\/?am|classic|championship)/i.test(rawTitle)) continue;
       const candidate = { isVerified: false, isLeague: false, shootId: null, sname: rawTitle,
-        venueId: null, associationId: null, date: null, endDate: null, eventLocation: null,
+        venueId: null, orgId: null, date: null, endDate: null, eventLocation: null,
         group: { ...ASA_GROUP }, sanctioningAssociationIds: ["ASA"],
         source: { name: "ASA Pro/Am Events", url: SOURCE_URL, externalId: null, relatedUrls: [], lastSeenAt: new Date() } };
       applyEventClassification(candidate);
@@ -106,7 +106,7 @@ export function normalizeAsaDestinations(html, { detailPages = [] } = {}) {
       isLeague: false,
       sname: title,
       venueId: null,
-      associationId: null,
+      orgId: null,
       date: dates.date,
       endDate: dates.endDate,
       eventType: undefined,
@@ -119,7 +119,7 @@ export function normalizeAsaDestinations(html, { detailPages = [] } = {}) {
     candidate.shootId = candidate.venueId && candidate.sname && candidate.date ? structuralId(candidate.sname, candidate.date, candidate.venueId) : null;
     const reasons = [];
     if (!detailUrl) reasons.push(matchingLinks.length ? "Multiple official ASA detail links match this event's dates and location" : "Could not match this event to an official ASA detail link by dates and location");
-    if (!candidate.venueId && !candidate.associationId) reasons.push("Official ASA event pages do not explicitly identify an organizing Venue or Association");
+    if (!candidate.venueId && !candidate.orgId) reasons.push("Official ASA event pages do not explicitly identify an organizing Venue or Association");
     if (!candidate.shootId) reasons.push("Event name, date, and a source-confirmed organizer are required to derive shootId");
     if (!city || !state) reasons.push("Source lacks confirmed physical location needed for the Shoot ID and event site");
     if ((!city || !state) && !explicitlyUnknownLocation) reasons.push("Source does not provide a confirmed physical event location");
@@ -244,31 +244,31 @@ async function writeReport(document) {
 export async function applyRecords(records, reviewRecords, { database = mongoose.connection.db, Shoot = mongoose.models.ASADestShootV2 || mongoose.model("ASADestShootV2", ShootV2Schema), insert = insertOnly } = {}) {
   if (SCRAPER_DATABASE_NAME !== "ASFinder-Dev") throw new Error(`ASA Destination writes are restricted to ASFinder-Dev; configured target is ${SCRAPER_DATABASE_NAME}`);
   let written = 0;
-  const associations = database.collection("associations");
+  const organizations = database.collection("organizations");
   const groups = database.collection("shootGroups");
   const venues = database.collection("venues");
   const [association, group] = await Promise.all([
-    associations.findOne({ AssocID: "ASA" }),
+    organizations.findOne({ orgId: "ASA", organizationType: "Association" }),
     groups.findOne({ groupId: ASA_GROUP.groupId }),
   ]);
   const catalogIssues = [];
   if (!association) catalogIssues.push("Canonical Association ASA is missing; no Shoot was inserted");
-  if (!group || group.groupName !== ASA_GROUP.groupName || group.groupType !== ASA_GROUP.groupType || group.ownerAssociationId !== ASA_GROUP.ownerAssociationId) {
+  if (!group || group.groupName !== ASA_GROUP.groupName || group.groupType !== ASA_GROUP.groupType || group.ownerID !== ASA_GROUP.ownerID) {
     catalogIssues.push("Canonical ShootGroup asa-pro-am is missing or does not match the ASA Pro/Am catalog record; no Shoot was inserted");
   }
   const rejectedCandidates = new Set();
   for (const candidate of records) {
     let reasons = [...catalogIssues];
     const hasVenueOrganizer = Boolean(candidate.venueId);
-    const hasAssociationOrganizer = Boolean(candidate.associationId);
+    const hasAssociationOrganizer = Boolean(candidate.orgId);
     if (hasVenueOrganizer === hasAssociationOrganizer) {
       reasons.push("Shoot requires exactly one source-confirmed organizing Venue or Association");
     } else if (hasVenueOrganizer) {
       const venue = await venues.findOne({ venueId: candidate.venueId });
       if (!venue) reasons.push(`Organizing Venue ${candidate.venueId} does not resolve to an existing catalog record`);
     } else {
-      const organizerAssociation = await associations.findOne({ AssocID: candidate.associationId });
-      if (!organizerAssociation) reasons.push(`Organizing Association ${candidate.associationId} does not resolve to an existing catalog record`);
+      const organizer = await organizations.findOne({ orgId: candidate.orgId });
+      if (!organizer) reasons.push(`Organizing Organization ${candidate.orgId} does not resolve to an existing catalog record`);
     }
     if (reasons.length) {
       reviewRecords.push({ status: "needs_review", sourceUrl: candidate.source?.url, reasons, normalizedCandidate: candidate });
