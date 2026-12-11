@@ -39,7 +39,8 @@ export function processShootCandidate(input, { classificationEvidence } = {}) {
 
   candidate.sname = cleanOptionalText(candidate.sname);
   candidate.venueId = cleanOptionalText(candidate.venueId);
-  candidate.associationId = cleanOptionalText(candidate.associationId);
+  candidate.orgId = cleanOptionalText(candidate.orgId);
+  if (candidate.group && typeof candidate.group === "object") candidate.group.ownerID = cleanOptionalText(candidate.group.ownerID);
   candidate.date = cleanOptionalText(candidate.date);
   candidate.endDate = cleanOptionalText(candidate.endDate);
   candidate.description = cleanOptionalText(candidate.description);
@@ -126,6 +127,23 @@ export function processVenueCandidate(input) {
   }
 
   const reasons = validateV2Candidate(candidate, "Venue");
+  return { status: reasons.length ? "needs_review" : "ready", candidate, reasons };
+}
+
+/** Normalize a source-confirmed Organization; ownership remains unclaimed for new records. */
+export function processOrganizationCandidate(input) {
+  const candidate = input && typeof input === "object" && !Array.isArray(input)
+    ? structuredClone(input)
+    : input;
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return { status: "needs_review", candidate, reasons: ["Candidate must be an object"] };
+  }
+  candidate.orgId = cleanOptionalText(candidate.orgId);
+  candidate.orgName = cleanOptionalText(candidate.orgName);
+  candidate.acronym = cleanOptionalText(candidate.acronym) ?? "";
+  candidate.accOwner ??= "";
+  candidate.isClaimed ??= false;
+  const reasons = validateV2Candidate(candidate, "Organization");
   return { status: reasons.length ? "needs_review" : "ready", candidate, reasons };
 }
 

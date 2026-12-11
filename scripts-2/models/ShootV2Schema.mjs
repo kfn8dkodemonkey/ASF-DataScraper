@@ -39,7 +39,7 @@ const GroupSchema = new mongoose.Schema(
       enum: [...V2_GROUP_TYPES, null],
       default: null,
     },
-    ownerAssociationId: { type: String, default: null, trim: true },
+    ownerID: { type: String, required: true, trim: true },
   },
   { _id: false }
 );
@@ -79,9 +79,9 @@ const ShootV2Schema = new mongoose.Schema(
     sname: { type: String, required: true, trim: true },
     // venueId always identifies the organizing Venue, never the event site.
     venueId: { type: String, default: undefined, trim: true },
-    // associationId identifies the organizing Association, independently of
-    // sanctioningAssociationIds and group.ownerAssociationId.
-    associationId: { type: String, default: undefined, trim: true },
+    // orgId identifies the organizing Organization independently of
+    // sanctioningAssociationIds and group.ownerID.
+    orgId: { type: String, default: undefined, trim: true },
     date: {
       type: String,
       required: true,
@@ -112,7 +112,7 @@ const ShootV2Schema = new mongoose.Schema(
     // Optional grouping. A series/league group can contain shoots with mixed
     // isDestination values; that flag routes each Shoot independently.
     group: { type: GroupSchema, default: null },
-    // Values must be canonical Association.AssocID references, not acronyms.
+    // Values must resolve to Organizations classified as Association.
     sanctioningAssociationIds: { type: [String], default: [] },
     source: {
       name: { type: String, default: null },
@@ -131,10 +131,10 @@ const ShootV2Schema = new mongoose.Schema(
 
 ShootV2Schema.pre("validate", function (next) {
   const hasVenueOrganizer = typeof this.venueId === "string" && Boolean(this.venueId.trim());
-  const hasAssociationOrganizer = typeof this.associationId === "string" && Boolean(this.associationId.trim());
-  if (hasVenueOrganizer === hasAssociationOrganizer) {
-    this.invalidate("venueId", "Exactly one organizing Venue venueId or Association associationId is required");
-    this.invalidate("associationId", "Exactly one organizing Venue venueId or Association associationId is required");
+  const hasOrgOrganizer = typeof this.orgId === "string" && Boolean(this.orgId.trim());
+  if (hasVenueOrganizer === hasOrgOrganizer) {
+    this.invalidate("venueId", "Exactly one organizing Venue venueId or Organization orgId is required");
+    this.invalidate("orgId", "Exactly one organizing Venue venueId or Organization orgId is required");
   }
   if (this.endDate && this.date && this.endDate < this.date) {
     this.invalidate("endDate", "endDate cannot be earlier than date");

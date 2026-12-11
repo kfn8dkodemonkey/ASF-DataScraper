@@ -8,9 +8,9 @@ const validDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.te
   && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value;
 
 const CANONICAL_DESTINATION_GROUPS = new Map([
-  ["tac", { groupName: "TAC", groupType: "TAC", ownerAssociationId: null }],
-  ["asa-pro-am", { groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerAssociationId: "ASA" }],
-  ["ibo-triple-crown", { groupName: "IBO Triple Crown", groupType: "IBO Triple Crown", ownerAssociationId: "IBO" }],
+  ["tac", { groupName: "TAC", groupType: "TAC", ownerID: "TAC" }],
+  ["asa-pro-am", { groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerID: "ASA" }],
+  ["ibo-triple-crown", { groupName: "IBO Triple Crown", groupType: "IBO Triple Crown", ownerID: "IBO" }],
 ]);
 
 export function inclusiveDurationDays(startDate, endDate = startDate) {
@@ -26,7 +26,7 @@ function hasCanonicalDestinationGroup(candidate) {
   return Boolean(canonical
     && group.groupName === canonical.groupName
     && group.groupType === canonical.groupType
-    && (group.ownerAssociationId ?? null) === canonical.ownerAssociationId);
+    && group.ownerID === canonical.ownerID);
 }
 
 function possibleUnverifiedDestination(candidate, evidence) {
@@ -40,10 +40,9 @@ function possibleUnverifiedDestination(candidate, evidence) {
 
 const nonEmpty = value => typeof value === "string" && value.trim().length > 0;
 
-function associationIds(candidate) {
+function orgIds(candidate) {
   return [
     ...(Array.isArray(candidate?.sanctioningAssociationIds) ? candidate.sanctioningAssociationIds : []),
-    candidate?.group?.ownerAssociationId,
   ].filter(id => typeof id === "string" && id.trim());
 }
 
@@ -62,8 +61,8 @@ function isState(candidate, evidence) {
     || text(evidence?.eventLevel) === "state"
     || evidence?.officialStateAssociation === true
     || (evidence?.associationCatalogIds instanceof Set
-      && associationIds(candidate).some(id => evidence.associationCatalogIds.has(id) && evidence.stateAssociationIds?.has(id)))
-    || (evidence?.stateAssociationIds instanceof Set && associationIds(candidate).some(id => evidence.stateAssociationIds.has(id)))
+      && orgIds(candidate).some(id => evidence.associationCatalogIds.has(id) && evidence.stateAssociationIds?.has(id)))
+    || (evidence?.stateAssociationIds instanceof Set && orgIds(candidate).some(id => evidence.stateAssociationIds.has(id)))
     || /\bstate archery association\b/.test(organizer);
 }
 

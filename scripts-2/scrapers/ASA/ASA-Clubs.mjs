@@ -6,7 +6,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATABASE_TARGETS, SCRAPER_DATABASE_NAME } from "../../database-config.mjs";
-import { insertOnlyCollection, structuralVenueId } from "../../insert-only.mjs";
+import { insertOnly, insertOnlyCollection, structuralVenueId } from "../../insert-only.mjs";
+import OrganizationV2Schema from "../../models/OrganizationV2Schema.mjs";
 import { geocodeVenueLocations } from "../../location-utils.mjs";
 import { processVenueCollections } from "../../shoot-processing.mjs";
 import { ASSOCIATION_RULES_URLS } from "../associations/association-rules-policy.mjs";
@@ -153,19 +154,14 @@ async function writeReports(document) {
   return { jsonPath, csvPath };
 }
 
-async function getAssociation() {
-  const association = await mongoose.connection.db.collection("associations").findOne({ AssocID: ASSOCIATION_ID });
-  return association;
-}
-
 async function ensureAssociation() {
-  const collection = mongoose.connection.db.collection("associations");
-  const association = await collection.findOne({ AssocID: ASSOCIATION_ID });
-  if (association) return { association, inserted: false };
-  const now = new Date();
+  const Organization = mongoose.models.ASAClubsOrganizationV2 || mongoose.model("ASAClubsOrganizationV2", OrganizationV2Schema);
   const record = {
-    AssocID: ASSOCIATION_ID,
-    assocName: "Archery Shooters Association",
+    orgId: ASSOCIATION_ID,
+    orgName: "Archery Shooters Association",
+    organizationType: "Association",
+    isClaimed: false,
+    accOwner: "",
     acronym: "ASA",
     membership: BASE_URL,
     websiteUrl: BASE_URL,
@@ -176,10 +172,11 @@ async function ensureAssociation() {
     inheritsRulesFromParent: false,
     rulesUrl: ASSOCIATION_RULES_URLS.ASA,
     source: { name: "Archery Shooters Association", url: BASE_URL, externalId: ASSOCIATION_ID },
-    createdAt: now,
   };
-  const result = await collection.updateOne({ AssocID: ASSOCIATION_ID }, { $setOnInsert: record }, { upsert: true });
-  return { association: await collection.findOne({ AssocID: ASSOCIATION_ID }), inserted: result.upsertedCount === 1 };
+  const result = await insertOnly(Organization, { orgId: ASSOCIATION_ID }, record, "Organization");
+  const organization = await Organization.findOne({ orgId: ASSOCIATION_ID }).lean();
+  if (organization?.organizationType !== "Association") throw new Error("Canonical ASA organization ID is not classified as an Association");
+  return { organization, ...result };
 }
 
 async function insertVenue(candidate) {
@@ -224,7 +221,7 @@ export async function scrapeAsaClubs({ apply = process.argv.includes("--apply") 
     await mongoose.connect(process.env.MONGODB_URI, { dbName: DATABASE_TARGETS.development });
     try {
       const associationResult = await ensureAssociation();
-      associationExists = Boolean(associationResult.association);
+      associationExists = Boolean(associationResult.organization);
       for (const venue of accepted) {
         const result = await insertVenue(venue);
         venueWrites[result.status || (result.inserted ? "inserted" : result.needsReview ? "failed" : "skipped")]++;

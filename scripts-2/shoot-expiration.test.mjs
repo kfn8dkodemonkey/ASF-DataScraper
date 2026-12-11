@@ -18,7 +18,7 @@ test("date-only expiration keeps today, in-progress, and future Shoots and expir
 test("expiration ignores organizer, claim, verification, event type, and ShootGroup fields", () => {
   for (const record of [
     shoot({ venueId: "claimed", isClaimed: true, isVerified: true, eventType: "destination", group: { groupId: "series" } }),
-    shoot({ venueId: null, associationId: "NFAA", isVerified: false, eventType: "local" }),
+    shoot({ venueId: null, orgId: "NFAA", isVerified: false, eventType: "local" }),
   ]) assert.equal(shootExpiration(record, today).status, "expired");
 });
 

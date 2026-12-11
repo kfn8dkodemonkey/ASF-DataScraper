@@ -22,7 +22,7 @@ test("normal candidate review stage classifies before validation", () => {
 });
 
 test("reviewed candidate helper reuses temporary identity evidence", () => {
-  const candidate = makeShoot({ sname: "Club Shoot", group: { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerAssociationId: "ASA" }, classificationEvidence: { entryFeeMin: 75 } });
+  const candidate = makeShoot({ sname: "Club Shoot", group: { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerID: "ASA" }, classificationEvidence: { entryFeeMin: 75 } });
   applyEventClassification(candidate);
   assert.equal(candidate.eventType, "destination");
   assert.equal(candidate.isDestination, true);
@@ -42,8 +42,8 @@ test("schema validates new classification and remains compatible with legacy rec
 
 test("direct Shoot insertion classifies before create and strips transient evidence", async () => {
   const venue = { vname: "Club", venueId: structuralVenueId("Club", "Denver", "CO"), location: { city: "Denver", state: "CO" } };
-  const group = { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerAssociationId: "ASA" };
-  const db = { collection: name => ({ findOne: async () => name === "venues" ? venue : name === "shootGroups" ? group : null, find: () => ({ toArray: async () => [{ AssocID: "ASA" }] }) }) };
+  const group = { groupId: "asa-pro-am", groupName: "ASA Pro/Am", groupType: "ASA Pro/Am", ownerID: "ASA" };
+  const db = { collection: name => ({ findOne: async query => name === "venues" ? (query.venueId === venue.venueId ? venue : null) : name === "shootGroups" ? group : name === "organizations" && query.orgId === "ASA" ? { orgId: "ASA", organizationType: "Association", isClaimed: false } : null, find: () => ({ toArray: async () => [{ orgId: "ASA", organizationType: "Association" }] }) }) };
   const Model = {
     db,
     find: () => ({ lean: async () => [] }),

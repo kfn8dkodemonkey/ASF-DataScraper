@@ -10,8 +10,8 @@ const ShootGroupV2Schema = new mongoose.Schema(
       enum: [...V2_GROUP_TYPES, null],
       default: null,
     },
-    // Canonical Association.AssocID that owns/publishes this program.
-    ownerAssociationId: { type: String, default: null, trim: true },
+    // Exactly one canonical Venue.venueId or Organization.orgId.
+    ownerID: { type: String, required: true, trim: true },
     description: { type: String, default: null, trim: true },
     source: {
       name: { type: String, default: null },

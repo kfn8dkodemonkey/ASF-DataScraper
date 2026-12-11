@@ -25,14 +25,14 @@ test("Venue organizer IDs preserve the existing formula exactly", () => {
   assert.equal(result.status, "ready");
   assert.equal(result.candidate.shootId, legacyId);
   assert.equal(isValidShootId(legacyId, result.candidate), true);
-  assert.equal(result.candidate.associationId, undefined);
+  assert.equal(result.candidate.orgId, undefined);
 });
 
 test("Association organizer receives a stable, type-qualified ID without changing eventLocation", () => {
   const location = { name: "Convention Hall", address: "1 Main St", city: "Memphis", state: "TN", zip: "38103", lat: 35.15, lng: -90.05 };
-  const result = processShootCandidate(makeShoot({ venueId: null, associationId: "NFAA", eventLocation: location }));
+  const result = processShootCandidate(makeShoot({ venueId: null, orgId: "NFAA", eventLocation: location }));
   assert.equal(result.status, "ready");
-  assert.equal(result.candidate.associationId, "NFAA");
+  assert.equal(result.candidate.orgId, "NFAA");
   assert.equal(result.candidate.venueId, null);
   assert.deepEqual(result.candidate.eventLocation, location);
   assert.equal(result.candidate.shootId, "clubshoot20270612::association::nfaa");
@@ -42,7 +42,7 @@ test("Association organizer receives a stable, type-qualified ID without changin
 
 test("Organizer is required and exactly one reference must be populated", () => {
   const noOrganizer = processShootCandidate(makeShoot({ venueId: null }));
-  const bothOrganizers = processShootCandidate(makeShoot({ associationId: "NFAA" }));
+  const bothOrganizers = processShootCandidate(makeShoot({ orgId: "NFAA" }));
   assert.equal(noOrganizer.status, "needs_review");
   assert.equal(bothOrganizers.status, "needs_review");
   assert.ok(noOrganizer.reasons.some(reason => reason.includes("exactly one")));
@@ -51,17 +51,17 @@ test("Organizer is required and exactly one reference must be populated", () => 
 });
 
 test("Venue and Association organizer ID namespaces cannot collide", () => {
-  const associationId = shootIdBase({ sname: "Event", date: "2027-06-12", associationId: "ASA" });
+  const orgId = shootIdBase({ sname: "Event", date: "2027-06-12", orgId: "ASA" });
   const venueId = shootIdBase({ sname: "Event", date: "2027-06-12", venueId: "associationasa" });
-  assert.notEqual(associationId, venueId);
-  assert.match(associationId, /::association::asa$/);
-  assert.equal(isValidShootId(associationId, { sname: "Event", date: "2027-06-12", associationId: "ASA" }), true);
+  assert.notEqual(orgId, venueId);
+  assert.match(orgId, /::association::asa$/);
+  assert.equal(isValidShootId(orgId, { sname: "Event", date: "2027-06-12", orgId: "ASA" }), true);
 });
 
 test("multi-location suffix assignment supports Association organizers", () => {
   const candidates = [
-    makeShoot({ venueId: null, associationId: "NFAA", eventLocation: { name: "Site B", city: "B", state: "TN" } }),
-    makeShoot({ venueId: null, associationId: "NFAA", eventLocation: { name: "Site A", city: "A", state: "TN" } }),
+    makeShoot({ venueId: null, orgId: "NFAA", eventLocation: { name: "Site B", city: "B", state: "TN" } }),
+    makeShoot({ venueId: null, orgId: "NFAA", eventLocation: { name: "Site A", city: "A", state: "TN" } }),
   ];
   const duplicates = assignMultiLocationIds(candidates);
   assert.equal(duplicates.length, 0);
@@ -76,11 +76,11 @@ test("Shoot schema accepts either organizer and rejects missing or dual referenc
   const Shoot = mongoose.models.ShootOrganizerRelationshipTest
     || mongoose.model("ShootOrganizerRelationshipTest", ShootV2Schema);
   const venueCandidate = processShootCandidate(makeShoot()).candidate;
-  const associationCandidate = processShootCandidate(makeShoot({ venueId: null, associationId: "NFAA" })).candidate;
+  const associationCandidate = processShootCandidate(makeShoot({ venueId: null, orgId: "NFAA" })).candidate;
   assert.equal(await new Shoot(venueCandidate).validate().then(() => true, () => false), true);
   assert.equal(await new Shoot(associationCandidate).validate().then(() => true, () => false), true);
   assert.equal(await new Shoot({ ...venueCandidate, venueId: undefined }).validate().then(() => true, () => false), false);
-  assert.equal(await new Shoot({ ...venueCandidate, associationId: "NFAA" }).validate().then(() => true, () => false), false);
+  assert.equal(await new Shoot({ ...venueCandidate, orgId: "NFAA" }).validate().then(() => true, () => false), false);
 });
 
 function mockModel({ venue, association, duplicate = false } = {}) {
@@ -90,8 +90,8 @@ function mockModel({ venue, association, duplicate = false } = {}) {
         return {
           findOne: async query => name === "venues"
             ? (venue?.venueId === query.venueId ? venue : null)
-            : (association?.AssocID === query.AssocID ? association : null),
-          find: () => ({ toArray: async () => association ? [{ AssocID: association.AssocID }] : [] }),
+            : (association?.orgId === query.orgId ? association : null),
+          find: () => ({ toArray: async () => association ? [{ orgId: association.orgId, organizationType: "Association" }] : [] }),
         };
       },
     },
@@ -110,9 +110,9 @@ function mockModel({ venue, association, duplicate = false } = {}) {
 
 test("insert-only resolves Venue and Association organizers against their own catalogs", async () => {
   const venue = { vname: "Organizer Club", venueId: structuralVenueId("Organizer Club", "Denver", "CO"), location: { city: "Denver", state: "CO" } };
-  const association = { AssocID: "NFAA" };
+  const association = { orgId: "NFAA", organizationType: "Association", isClaimed: false };
   const venueCandidate = processShootCandidate(makeShoot({ venueId: venue.venueId, shootId: undefined })).candidate;
-  const associationCandidate = processShootCandidate(makeShoot({ venueId: null, associationId: "NFAA", shootId: undefined })).candidate;
+  const associationCandidate = processShootCandidate(makeShoot({ venueId: null, orgId: "NFAA", shootId: undefined })).candidate;
   const venueModel = mockModel({ venue });
   const associationModel = mockModel({ association });
   assert.equal((await insertOnly(venueModel, { shootId: venueCandidate.shootId }, venueCandidate, "Shoot")).inserted, true);
@@ -127,8 +127,8 @@ test("insert-only resolves Venue and Association organizers against their own ca
 });
 
 test("insert-only duplicate remains unchanged and is never updated", async () => {
-  const associationCandidate = processShootCandidate(makeShoot({ venueId: null, associationId: "NFAA", shootId: undefined })).candidate;
-  const model = mockModel({ association: { AssocID: "NFAA" }, duplicate: true });
+  const associationCandidate = processShootCandidate(makeShoot({ venueId: null, orgId: "NFAA", shootId: undefined })).candidate;
+  const model = mockModel({ association: { orgId: "NFAA", organizationType: "Association", isClaimed: false }, duplicate: true });
   const result = await insertOnly(model, { shootId: associationCandidate.shootId }, associationCandidate, "Shoot");
   assert.equal(result.inserted, false);
   assert.ok(Array.isArray(result.differences));
@@ -137,13 +137,13 @@ test("insert-only duplicate remains unchanged and is never updated", async () =>
 });
 
 test("repeated shared Shoot persistence runs keep one record and never refresh it", async () => {
-  const association = { AssocID: "NFAA" };
-  const candidate = processShootCandidate(makeShoot({ venueId: null, associationId: "NFAA", shootId: undefined })).candidate;
+  const association = { orgId: "NFAA", organizationType: "Association", isClaimed: false };
+  const candidate = processShootCandidate(makeShoot({ venueId: null, orgId: "NFAA", shootId: undefined })).candidate;
   let stored = null;
   const model = {
     db: {
       collection: name => ({
-        findOne: async query => name === "associations" && query.AssocID === association.AssocID ? association : null,
+        findOne: async query => name === "organizations" && query.orgId === association.orgId ? association : null,
         find: () => ({ toArray: async () => [association] }),
       }),
     },

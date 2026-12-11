@@ -2,8 +2,11 @@ import { runAssociationSeed } from "./association-seed-utils.mjs";
 import { ASSOCIATION_RULES_URLS } from "./association-rules-policy.mjs";
 
 export const NASP_ASSOCIATION = {
-  AssocID: "NASP",
-  assocName: "National Archery in the Schools Program",
+  orgId: "NASP",
+  orgName: "National Archery in the Schools Program",
+  organizationType: "Association",
+  isClaimed: false,
+  accOwner: "",
   acronym: "NASP",
   membership: "https://www.naspschools.org/",
   websiteUrl: "https://www.naspschools.org/",
